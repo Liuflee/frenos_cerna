@@ -1,9 +1,10 @@
 import 'dart:async';
-import 'dart:collection';
 import 'dart:convert';
+import 'dart:typed_data' show BytesBuilder;
 
 import 'package:frenos_cerna/core/navigation/dimensiones_navegacion.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:material_ui/material_ui.dart';
 import 'package:frenos_cerna/core/data/supabase_database.dart';
 import 'package:frenos_cerna/core/tema/paleta_taller.dart';
@@ -33,20 +34,14 @@ class AsistenteGlobal extends StatefulWidget {
 class _AsistenteGlobalState extends State<AsistenteGlobal>
     with WidgetsBindingObserver {
   static const _frecuencia = 16000;
-  static const _frases = [
-    'oye cerna',
-    'oye serna',
-    'hey cerna',
-    'hey serna',
-    'ey cerna',
-    'ey serna',
-  ];
+  static const _canalAndroid = MethodChannel('frenos_cerna/escucha');
+  // Vosk reconoce «Serna» para la pronunciación de «Cerna».
+  static const _frases = ['oye serna', 'hey serna', 'ey serna'];
   static const _modeloUrl =
       'https://alphacephei.com/vosk/models/vosk-model-small-es-0.42.zip';
 
   AudioRecorder? _grabador;
-  final _previo = Queue<Uint8List>();
-  final _esperandoConexion = Queue<Uint8List>();
+  final _audioDetector = BytesBuilder();
   StreamSubscription<AuthState>? _auth;
   StreamSubscription<Uint8List>? _microfono;
   Future<void> _ajusteMicrofono = Future.value();
@@ -58,14 +53,19 @@ class _AsistenteGlobalState extends State<AsistenteGlobal>
   ({VentaPendiente venta, String id, Completer<bool> decision})? _confirmacion;
   String? _usuario, _aviso, _resultado;
   bool _primerPlano = true;
+  bool _servicioActivo = false;
   bool _pausada = false;
   bool _terminando = false;
   bool _cargando = false;
-  int _bytesPrevios = 0;
-  int _bytesConexion = 0;
 
+  bool get _esAndroid => defaultTargetPlatform == TargetPlatform.android;
+
+  // Android conserva la escucha si el servicio se inició con la app visible.
   bool get _escuchar =>
-      !_terminando && _primerPlano && !_pausada && _usuario != null;
+      !_terminando &&
+      (_primerPlano || _servicioActivo) &&
+      !_pausada &&
+      _usuario != null;
 
   @override
   void initState() {
@@ -101,11 +101,12 @@ class _AsistenteGlobalState extends State<AsistenteGlobal>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.inactive) return;
     _primerPlano = state == AppLifecycleState.resumed;
-    if (!_primerPlano) {
+    if (!_primerPlano) _decidir(false);
+    if (!_primerPlano && !_servicioActivo) {
       _sesion?.cerrar();
       _limpiarAudio();
     }
-    _ajustarMicrofono(reiniciar: !_primerPlano);
+    _ajustarMicrofono();
   }
 
   void _ajustarMicrofono({bool reiniciar = false}) {
@@ -120,6 +121,23 @@ class _AsistenteGlobalState extends State<AsistenteGlobal>
           return;
         }
         if (!_escuchar) return;
+        if (_esAndroid && !_servicioActivo) {
+          // Android exige iniciar el servicio de micrófono con la app visible.
+          _servicioActivo =
+              await _canalAndroid
+                  .invokeMethod<bool>('iniciar')
+                  .timeout(const Duration(seconds: 5)) ??
+              false;
+          if (!_servicioActivo) {
+            _estado(
+              () => _aviso = 'No se pudo activar la escucha en segundo plano.',
+            );
+          }
+        }
+        if (!_escuchar) {
+          await _detenerMicrofono();
+          return;
+        }
         final audio = await grabador.startStream(
           const RecordConfig(
             encoder: AudioEncoder.pcm16bits,
@@ -132,6 +150,7 @@ class _AsistenteGlobalState extends State<AsistenteGlobal>
         );
         if (!_escuchar) {
           await grabador.stop();
+          await _detenerMicrofono();
           return;
         }
         _microfono = audio.listen(
@@ -139,13 +158,14 @@ class _AsistenteGlobalState extends State<AsistenteGlobal>
           onError: (Object _) => _falloMicrofono(),
           onDone: _falloMicrofono,
         );
-        _estado(() => _aviso = null);
+        if (!_esAndroid || _servicioActivo) _estado(() => _aviso = null);
         if (_detector == null) {
           _cargaModelo ??= _cargarDetector().whenComplete(
             () => _cargaModelo = null,
           );
         }
       } catch (_) {
+        await _detenerMicrofono();
         _estado(() => _aviso = 'No se pudo iniciar el micrófono de Cerna.');
       } finally {
         _estado(() => _cargando = false);
@@ -165,11 +185,22 @@ class _AsistenteGlobalState extends State<AsistenteGlobal>
   Future<void> _detenerMicrofono() async {
     final anterior = _microfono;
     _microfono = null;
-    if (anterior != null) {
-      await anterior.cancel();
-      await _grabador?.stop();
+    try {
+      if (anterior != null) {
+        await anterior.cancel();
+        await _grabador?.stop();
+      }
+    } finally {
+      if (_esAndroid) {
+        _servicioActivo = false;
+        try {
+          await _canalAndroid.invokeMethod<void>('detener');
+        } catch (_) {
+          // Android también detiene el servicio al cerrar la actividad.
+        }
+      }
+      _limpiarAudio();
     }
-    _limpiarAudio();
   }
 
   Future<void> _cargarDetector() async {
@@ -195,28 +226,24 @@ class _AsistenteGlobalState extends State<AsistenteGlobal>
     if (!_escuchar) return;
     final sesion = _sesion;
     if (sesion != null) {
-      if (sesion.lista) {
-        sesion.enviarAudio(pcm);
-      } else {
-        _esperandoConexion.add(pcm);
-        _bytesConexion += pcm.length;
-        while (_bytesConexion > _frecuencia * 2 * 12) {
-          _bytesConexion -= _esperandoConexion.removeFirst().length;
-        }
-      }
+      sesion.enviarAudio(pcm);
       return;
     }
-    _previo.add(pcm);
-    _bytesPrevios += pcm.length;
-    while (_bytesPrevios > _frecuencia * 2 * 2) {
-      _bytesPrevios -= _previo.removeFirst().length;
-    }
     final detector = _detector;
-    if (detector != null && _deteccion == null) {
-      _deteccion = _detectar(
-        detector,
-        pcm,
-      ).whenComplete(() => _deteccion = null);
+    if (detector == null) return;
+    // Conserva los fragmentos que llegan mientras Vosk analiza el anterior.
+    if (_audioDetector.length >= _frecuencia * 2 * 2) _audioDetector.clear();
+    _audioDetector.add(pcm);
+    _deteccion ??= _procesarDetector(detector)
+        .whenComplete(() => _deteccion = null);
+  }
+
+  Future<void> _procesarDetector(Recognizer detector) async {
+    while (_audioDetector.isNotEmpty &&
+        _detector == detector &&
+        _sesion == null &&
+        _escuchar) {
+      await _detectar(detector, _audioDetector.takeBytes());
     }
   }
 
@@ -237,7 +264,7 @@ class _AsistenteGlobalState extends State<AsistenteGlobal>
       )) {
         await detector.reset();
         if (_escuchar && _usuario == usuario && _sesion == null) {
-          _activar(incluirAudioPrevio: true);
+          _activar();
         }
       }
     } catch (_) {
@@ -253,29 +280,18 @@ class _AsistenteGlobalState extends State<AsistenteGlobal>
     }
   }
 
-  void _activar({bool incluirAudioPrevio = false}) {
+  void _activar() {
     final usuario = _usuario;
-    if (usuario == null || !_escuchar || _microfono == null || _sesion != null) {
+    if (usuario == null ||
+        !_escuchar ||
+        _microfono == null ||
+        _sesion != null) {
       return;
     }
-    if (incluirAudioPrevio) {
-      _esperandoConexion.addAll(_previo);
-      _bytesConexion = _bytesPrevios;
-    }
-    _previo.clear();
-    _bytesPrevios = 0;
+    _audioDetector.clear();
     final sesion = SesionGeminiLive(
       acciones: AccionesCerna(usuario, _pedirConfirmacion),
-      alConectar: () {
-        final sesion = _sesion;
-        while (_esperandoConexion.isNotEmpty &&
-            sesion != null &&
-            sesion.lista) {
-          sesion.enviarAudio(_esperandoConexion.removeFirst());
-        }
-        _limpiarAudio();
-        _estado(() {});
-      },
+      alEscuchar: () => _estado(() {}),
       alResponder: (respuesta) => _estado(() => _resultado = respuesta),
       alCancelarHerramienta: (id) {
         if (_confirmacion?.id == id) _decidir(false);
@@ -296,7 +312,11 @@ class _AsistenteGlobalState extends State<AsistenteGlobal>
   }
 
   Future<bool> _pedirConfirmacion(VentaPendiente venta, String id) {
-    if (!mounted || !_escuchar || _sesion == null || _confirmacion != null) {
+    if (!mounted ||
+        !_primerPlano ||
+        !_escuchar ||
+        _sesion == null ||
+        _confirmacion != null) {
       return Future.value(false);
     }
     final decision = Completer<bool>();
@@ -313,10 +333,7 @@ class _AsistenteGlobalState extends State<AsistenteGlobal>
   }
 
   void _limpiarAudio() {
-    _previo.clear();
-    _esperandoConexion.clear();
-    _bytesPrevios = 0;
-    _bytesConexion = 0;
+    _audioDetector.clear();
   }
 
   void _estado(VoidCallback actualizar) {

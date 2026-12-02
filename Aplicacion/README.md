@@ -44,12 +44,16 @@ supabase functions deploy cerna-live-token --project-ref TU_PROJECT_REF --no-ver
 
 La función valida la sesión con Supabase Auth y comprueba el rol mediante `rol_actual()`. La clave permanente de Gemini queda en Supabase. Flutter solo recibe un token de un uso para `gemini-3.8-live`. Aplica también `supabase/fecha_registro_ventas.sql` para las consultas por fecha.
 
-El asistente escucha «Oye Cerna» y «Hey Cerna» con sesión iniciada en Android, iOS y Windows, mientras la aplicación está visible. En el primer inicio descarga el detector español de Vosk (39 MB). El audio queda en el dispositivo hasta la activación. Al activarse, envía a Gemini una ventana de hasta dos segundos para conservar las preguntas que comienzan inmediatamente después de la frase. El botón de micrófono abre la conversación manualmente y el botón de pausa suspende la escucha. Al minimizar la aplicación o cerrar sesión se libera el micrófono.
+En Android, inicia sesión y concede el permiso de micrófono con la app abierta. Cerna mantiene un servicio de micrófono mientras la escucha está activa, incluso al bloquear la pantalla. El botón de pausa detiene la escucha y cerrar sesión libera el micrófono.
 
-Android incluye las bibliotecas de Vosk. Para Windows e iOS, ejecuta antes de compilar `dart run vosk_flutter_fixed install -t windows` o `dart run vosk_flutter_fixed install -t ios`, respectivamente.
+Vosk detecta «Oye Cerna» y «Hey Cerna» en el dispositivo. En el primer inicio descarga el modelo español (39 MB). La frase abre Gemini Live. Gemini dice «¿Qué necesitas?» y responde a la consulta con la misma voz, Orus. A partir de ese momento se envía la consulta a Gemini. El botón del micrófono permite iniciar manualmente.
 
-- «Oye Cerna, ¿cuánto stock queda del AB guion ciento veintitrés?»
-- «Hey Cerna, ¿cuánto vendimos hoy?»
-- «Oye Cerna, ¿qué kilometraje tiene la patente ABCD12?»
-- «Oye Cerna, dime las últimas compras del auto ABCD12».
-- «Hey Cerna, prepara una venta pendiente con dos AB-123 para el RUT 12345678, sin patente». Revisa los datos del aviso y pulsa **Guardar pendiente**. Se conserva como borrador local para la cuenta y el dispositivo, con el flujo habitual de confirmación del pago.
+En iOS, la escucha funciona con la app visible. Android incluye las bibliotecas de Vosk. Para iOS, ejecuta `dart run vosk_flutter_fixed install -t ios` antes de compilar.
+
+En Android, espera el saludo antes de hacer la consulta:
+
+- «Oye Cerna» → «¿cuánto stock queda del AB guion ciento veintitrés?»
+- «Hey Cerna» → «¿cuánto vendimos hoy?»
+- «Oye Cerna» → «¿qué kilometraje tiene la patente ABCD12?»
+- «Oye Cerna» → «dime las últimas compras del auto ABCD12».
+- «Hey Cerna» → «prepara una venta pendiente con dos AB-123 para el RUT 12345678, sin patente». Revisa los datos del aviso y pulsa **Guardar pendiente**. Se conserva como borrador local para la cuenta y el dispositivo, con el flujo habitual de confirmación del pago.

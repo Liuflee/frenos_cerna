@@ -13,14 +13,14 @@ import 'acciones_cerna.dart';
 class SesionGeminiLive {
   SesionGeminiLive({
     required this.acciones,
-    required this.alConectar,
+    required this.alEscuchar,
     required this.alResponder,
     required this.alTerminar,
     required this.alCancelarHerramienta,
   });
 
   final AccionesCerna acciones;
-  final void Function() alConectar;
+  final void Function() alEscuchar;
   final void Function(String) alResponder;
   final void Function(String?) alTerminar;
   final void Function(String) alCancelarHerramienta;
@@ -31,11 +31,14 @@ class SesionGeminiLive {
   Timer? _espera, _duracion, _finAudio;
   bool _cerrada = false;
   bool _lista = false;
+  bool _turnoSaludoCompleto = false;
+  bool _saludoConAudio = false;
+  bool _saludoFinalizado = false;
   bool _turnoTerminado = false;
   int _operaciones = 0;
   String _respuesta = '';
 
-  bool get lista => _lista && !_cerrada;
+  bool get lista => _saludoFinalizado && !_cerrada;
 
   Future<void> conectar() async {
     _duracion = Timer(const Duration(seconds: 95), () => cerrar());
@@ -96,6 +99,12 @@ class SesionGeminiLive {
           'model': 'models/gemini-3.8-live',
           'generationConfig': {
             'responseModalities': ['AUDIO'],
+            // Usa la misma voz en cada sesión, desde el saludo.
+            'speechConfig': {
+              'voiceConfig': {
+                'prebuiltVoiceConfig': {'voiceName': 'Orus'},
+              },
+            },
           },
           'systemInstruction': {
             'parts': [
@@ -186,10 +195,17 @@ class SesionGeminiLive {
         ? mensaje
         : utf8.decode(mensaje as List<int>);
     final datos = jsonDecode(texto) as Map<String, dynamic>;
-    if (datos.containsKey('setupComplete')) {
+    if (!_lista && datos.containsKey('setupComplete')) {
       _lista = true;
       _reiniciarEspera();
-      alConectar();
+      // Pide el saludo cuando Gemini confirma que configuró la sesión.
+      _enviar({
+        'realtimeInput': {
+          'text':
+              'Di en español exactamente: ¿Qué necesitas? '
+              'Luego espera la consulta. No uses herramientas para este saludo.',
+        },
+      });
     }
 
     final cancelacion = datos['toolCallCancellation'];
@@ -218,6 +234,7 @@ class SesionGeminiLive {
         if (audio is Map &&
             (audio['mimeType']?.toString().startsWith('audio/pcm') ?? false) &&
             audio['data'] is String) {
+          if (!_saludoFinalizado) _saludoConAudio = true;
           _reproducir(base64Decode(audio['data'] as String));
         }
       }
@@ -236,6 +253,10 @@ class SesionGeminiLive {
       }
     }
     if (turnoCompleto) {
+      if (!_saludoFinalizado) {
+        _turnoSaludoCompleto = true;
+        _finalizarSaludo();
+      }
       _respuesta = '';
       _reiniciarEspera();
     }
@@ -287,7 +308,7 @@ class SesionGeminiLive {
     _turnoTerminado = false;
     final nueva = _audio.setBufferStream(
       sampleRate: 24000,
-      bufferingTimeNeeds: .15,
+      bufferingTimeNeeds: 0.4,
       bufferingType: BufferingType.released,
       maxBufferSizeDuration: const Duration(seconds: 30),
     );
@@ -297,9 +318,26 @@ class SesionGeminiLive {
     _finAudio = Timer.periodic(const Duration(milliseconds: 100), (_) {
       if (_turnoTerminado && !_audio.getIsValidVoiceHandle(handle)) {
         _terminarAudio();
+        _finalizarSaludo();
         _reiniciarEspera();
       }
     });
+  }
+
+  // Abre el micrófono hacia Gemini después del turno y de la reproducción.
+  void _finalizarSaludo() {
+    if (_cerrada ||
+        _saludoFinalizado ||
+        !_turnoSaludoCompleto ||
+        _fuente != null) {
+      return;
+    }
+    if (!_saludoConAudio) {
+      cerrar('Gemini no envió el saludo de voz.');
+      return;
+    }
+    _saludoFinalizado = true;
+    alEscuchar();
   }
 
   void _terminarAudio() {
