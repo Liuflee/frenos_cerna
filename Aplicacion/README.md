@@ -46,14 +46,14 @@ La función valida la sesión con Supabase Auth y comprueba el rol mediante `rol
 
 En Android, inicia sesión y concede el permiso de micrófono con la app abierta. Cerna mantiene un servicio de micrófono mientras la escucha está activa, incluso al bloquear la pantalla. El botón de pausa detiene la escucha y cerrar sesión libera el micrófono.
 
-Vosk detecta «Oye Cerna» y «Hey Cerna» en el dispositivo. En el primer inicio descarga el modelo español (39 MB). La frase abre Gemini Live. Gemini dice «¿Qué necesitas?» y responde a la consulta con la misma voz, Orus. A partir de ese momento se envía la consulta a Gemini. El botón del micrófono permite iniciar manualmente.
+Vosk detecta «Oye Cerna» en el dispositivo. En el primer inicio descarga el modelo español (39 MB). La frase abre Gemini Live. Gemini dice «¿Qué necesitas?» y responde a la consulta con la misma voz, Orus. A partir de ese momento se envía la consulta a Gemini. El botón del micrófono permite iniciar manualmente.
 
 En iOS, la escucha funciona con la app visible. Android incluye las bibliotecas de Vosk. Para iOS, ejecuta `dart run vosk_flutter_fixed install -t ios` antes de compilar.
 
 En Android, espera el saludo antes de hacer la consulta:
 
 - «Oye Cerna» → «¿cuánto stock queda del AB guion ciento veintitrés?»
-- «Hey Cerna» → «¿cuánto vendimos hoy?»
+- «Oye Cerna» → «¿cuánto vendimos hoy?»
 - «Oye Cerna» → «¿qué kilometraje tiene la patente ABCD12?»
 - «Oye Cerna» → «dime las últimas compras del auto ABCD12».
-- «Hey Cerna» → «prepara una venta pendiente con dos AB-123 para el RUT 12345678, sin patente». Revisa los datos del aviso y pulsa **Guardar pendiente**. Se conserva como borrador local para la cuenta y el dispositivo, con el flujo habitual de confirmación del pago.
+- «Oye Cerna» → «prepara una venta pendiente con dos AB-123 para el RUT 12345678, sin patente». Revisa los datos del aviso y pulsa **Guardar pendiente**. Se conserva como borrador local para la cuenta y el dispositivo, con el flujo habitual de confirmación del pago.

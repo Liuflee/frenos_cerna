@@ -36,7 +36,7 @@ class _AsistenteGlobalState extends State<AsistenteGlobal>
   static const _frecuencia = 16000;
   static const _canalAndroid = MethodChannel('frenos_cerna/escucha');
   // Vosk reconoce «Serna» para la pronunciación de «Cerna».
-  static const _frases = ['oye serna', 'hey serna', 'ey serna'];
+  static const _fraseActivacion = 'oye serna';
   static const _modeloUrl =
       'https://alphacephei.com/vosk/models/vosk-model-small-es-0.42.zip';
 
@@ -212,7 +212,6 @@ class _AsistenteGlobalState extends State<AsistenteGlobal>
       _detector = await vosk.createRecognizer(
         model: _modelo!,
         sampleRate: _frecuencia,
-        grammar: [..._frases, '[unk]'],
       );
       _estado(() {});
     } catch (_) {
@@ -250,18 +249,12 @@ class _AsistenteGlobalState extends State<AsistenteGlobal>
   Future<void> _detectar(Recognizer detector, Uint8List pcm) async {
     final usuario = _usuario;
     try {
-      final completo = await detector.acceptWaveformBytes(pcm);
-      final datos = jsonDecode(
-        completo
-            ? await detector.getResult()
-            : await detector.getPartialResult(),
-      ) as Map<String, dynamic>;
-      final texto = datos[completo ? 'text' : 'partial'];
-      if (texto is! String) return;
-      final frase = texto.trim().toLowerCase();
-      if (_frases.any(
-        (clave) => frase == clave || frase.startsWith('$clave '),
-      )) {
+      // Espera el resultado completo para distinguir el comando de una conversación.
+      if (!await detector.acceptWaveformBytes(pcm)) return;
+      final datos =
+          jsonDecode(await detector.getResult()) as Map<String, dynamic>;
+      final texto = datos['text'];
+      if (texto is String && texto.trim().toLowerCase() == _fraseActivacion) {
         await detector.reset();
         if (_escuchar && _usuario == usuario && _sesion == null) {
           _activar();
