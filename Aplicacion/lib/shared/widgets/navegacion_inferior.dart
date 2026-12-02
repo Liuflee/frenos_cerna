@@ -21,6 +21,12 @@ enum _Destino {
     'Inventario',
   ),
   clientes('Clientes', Icons.people_outline, Icons.people, 'Clientes'),
+  vehiculos(
+    'Vehículos',
+    Icons.directions_car_outlined,
+    Icons.directions_car,
+    'Vehiculos',
+  ),
   mas('Más', Icons.menu, Icons.menu, 'Más');
 
   const _Destino(this.etiqueta, this.icono, this.iconoActivo, this.seccion);
@@ -64,6 +70,7 @@ class NavegacionInferior extends StatelessWidget {
       _Destino.ventas => const PaginaVentas(),
       _Destino.inventario => const PaginaInventario(),
       _Destino.clientes => const PaginaClientes(),
+      _Destino.vehiculos => const PaginaVehiculos(),
       _Destino.mas => const _PaginaMas(),
     };
     if (pagina != null) navegador.push(NavegacionRutas.sinAnimacion(pagina));
@@ -72,9 +79,15 @@ class NavegacionInferior extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final paleta = PaletaTaller.de(context);
-    final indice = _Destino.values.indexWhere(
-      (destino) => destino.seccion == activo,
-    );
+    // Android da acceso directo a Vehículos y agrupa Clientes en Más.
+    final destinos = [
+      _Destino.inicio,
+      _Destino.ventas,
+      _Destino.inventario,
+      if (_esAndroid(context)) _Destino.vehiculos else _Destino.clientes,
+      _Destino.mas,
+    ];
+    final indice = destinos.indexWhere((destino) => destino.seccion == activo);
     final colorActivo = paleta.oscura
         ? paleta.texto
         : paleta.adaptar(const Color(0xFF721919), tinta: true);
@@ -115,10 +128,10 @@ class NavegacionInferior extends StatelessWidget {
             surfaceTintColor: Colors.transparent,
             elevation: 0,
             indicatorColor: paleta.acento.withValues(alpha: .22),
-            selectedIndex: indice < 0 ? _Destino.mas.index : indice,
-            onDestinationSelected: (i) => _abrir(context, _Destino.values[i]),
+            selectedIndex: indice < 0 ? destinos.indexOf(_Destino.mas) : indice,
+            onDestinationSelected: (i) => _abrir(context, destinos[i]),
             destinations: [
-              for (final destino in _Destino.values)
+              for (final destino in destinos)
                 NavigationDestination(
                   icon: Icon(destino.icono),
                   selectedIcon: Icon(destino.iconoActivo),
@@ -133,6 +146,10 @@ class NavegacionInferior extends StatelessWidget {
   }
 }
 
+// Limita el intercambio de destinos a Android nativo.
+bool _esAndroid(BuildContext context) =>
+    !kIsWeb && Theme.of(context).platform == TargetPlatform.android;
+
 class _PaginaMas extends StatelessWidget {
   const _PaginaMas();
 
@@ -146,12 +163,20 @@ class _PaginaMas extends StatelessWidget {
       child: ListView(
         padding: const EdgeInsets.only(bottom: 64),
         children: [
-          _AccesoMas(
-            icono: Icons.directions_car_outlined,
-            titulo: 'Vehículos',
-            abrir: () => Navigator.of(context)
-                .push(NavegacionRutas.sinAnimacion(const PaginaVehiculos())),
-          ),
+          if (_esAndroid(context))
+            _AccesoMas(
+              icono: Icons.people_outline,
+              titulo: 'Clientes',
+              abrir: () => Navigator.of(context)
+                  .push(NavegacionRutas.sinAnimacion(const PaginaClientes())),
+            )
+          else
+            _AccesoMas(
+              icono: Icons.directions_car_outlined,
+              titulo: 'Vehículos',
+              abrir: () => Navigator.of(context)
+                  .push(NavegacionRutas.sinAnimacion(const PaginaVehiculos())),
+            ),
           _AccesoMas(
             icono: Icons.history,
             titulo: 'Historial de ventas',
@@ -171,8 +196,7 @@ class _PaginaMas extends StatelessWidget {
             titulo: 'Opciones',
             abrir: () => Navigator.of(context).pushNamed('/options'),
           ),
-          if (kIsWeb ||
-              Theme.of(context).platform != TargetPlatform.android) ...[
+          if (!_esAndroid(context)) ...[
             _AccesoMas(
               icono: Icons.person_outline,
               titulo: 'Perfil',

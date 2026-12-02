@@ -1,5 +1,6 @@
 import 'package:frenos_cerna/features/clientes/pagina_ver_cliente.dart';
 import 'package:frenos_cerna/features/clientes/pagina_clientes.dart';
+import 'package:frenos_cerna/features/vehiculos/pagina_vehiculos.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -33,7 +34,28 @@ void main() {
     expect(find.text('Ventas del día'), findsOneWidget);
     await tester.tap(find.byType(NavigationDestination).last);
     await tester.pumpAndSettle();
-    expect(find.text('Vehículos'), findsOneWidget);
+    // Vehículos ocupa el cuarto acceso y Clientes se abre desde Más.
+    final barra = find.byType(NavigationDestination);
+    expect(
+      tester.widget<NavigationDestination>(barra.at(3)).label,
+      'Vehículos',
+    );
+    await tester.tap(find.text('Clientes'));
+    await tester.pumpAndSettle();
+    expect(find.byType(PaginaClientes), findsOneWidget);
+    expect(
+      tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+      4,
+    );
+    await tester.tap(barra.at(3));
+    await tester.pumpAndSettle();
+    expect(find.byType(PaginaVehiculos), findsOneWidget);
+    expect(
+      tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+      3,
+    );
+    await tester.tap(barra.last);
+    await tester.pumpAndSettle();
     expect(find.text('Historial de ventas'), findsOneWidget);
     await tester.tap(find.text('Opciones'));
     await tester.pumpAndSettle();
