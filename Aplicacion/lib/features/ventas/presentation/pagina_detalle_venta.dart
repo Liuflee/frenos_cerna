@@ -180,7 +180,7 @@ class _PaginaDetalleVentaState extends State<PaginaDetalleVenta> {
             ? null
             : _verCliente,
         estadoLista: _estadoDetalle(),
-        acciones: [if (widget.acciones case final acciones?) acciones],
+        acciones: [?widget.acciones],
         mostrarNavegacionMovil: !widget.esPendiente,
       ),
     );

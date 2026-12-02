@@ -314,8 +314,9 @@ class _PaginaCrearVentaState extends State<PaginaCrearVenta> {
         child: TemaVenta(
           child: LayoutBuilder(
             builder: (_, espacio) {
-              if (MediaQuery.viewInsetsOf(context).bottom > 0)
+              if (MediaQuery.viewInsetsOf(context).bottom > 0) {
                 return _contenido();
+              }
               final resumen = _resumen();
               if (espacio.maxHeight < 350) return _contenido(resumen: resumen);
               return Column(

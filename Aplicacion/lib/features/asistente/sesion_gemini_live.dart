@@ -170,8 +170,9 @@ class SesionGeminiLive {
 
   void _enviar(Map<String, Object?> paquete) {
     final socket = _socket;
-    if (_cerrada || socket == null || socket.readyState != WebSocket.open)
+    if (_cerrada || socket == null || socket.readyState != WebSocket.open) {
       return;
+    }
     try {
       socket.add(jsonEncode(paquete));
     } catch (_) {
@@ -306,8 +307,9 @@ class SesionGeminiLive {
     _finAudio = null;
     final fuente = _fuente;
     _fuente = null;
-    if (fuente != null)
+    if (fuente != null) {
       unawaited(_audio.disposeSource(fuente).catchError((Object _) {}));
+    }
   }
 
   void _reiniciarEspera() {

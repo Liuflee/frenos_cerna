@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:frenos_cerna/core/navigation/dimensiones_navegacion.dart';
 import 'package:flutter/foundation.dart';
@@ -256,8 +255,9 @@ class _AsistenteGlobalState extends State<AsistenteGlobal>
 
   void _activar({bool incluirAudioPrevio = false}) {
     final usuario = _usuario;
-    if (usuario == null || !_escuchar || _microfono == null || _sesion != null)
+    if (usuario == null || !_escuchar || _microfono == null || _sesion != null) {
       return;
+    }
     if (incluirAudioPrevio) {
       _esperandoConexion.addAll(_previo);
       _bytesConexion = _bytesPrevios;

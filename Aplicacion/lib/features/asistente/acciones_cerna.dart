@@ -296,8 +296,9 @@ class AccionesCerna {
 
     final cantidades = <String, int>{};
     for (final linea in lineas) {
-      if (linea is! Map)
+      if (linea is! Map) {
         throw const FormatException('El artículo no es válido.');
+      }
       final codigo = _codigo(linea['codigo']);
       final cantidad = linea['cantidad'];
       if (cantidad is! int || cantidad <= 0) {
@@ -357,8 +358,9 @@ class AccionesCerna {
       articulos: articulos.values.toList(),
     );
     _sesion(vigente);
-    if (!await confirmar(venta, id))
+    if (!await confirmar(venta, id)) {
       return {'guardada': false, 'cancelada': true};
+    }
     _sesion(vigente);
     await borradores.guardar(venta);
     return {
