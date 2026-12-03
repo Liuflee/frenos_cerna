@@ -35,8 +35,12 @@ class _AsistenteGlobalState extends State<AsistenteGlobal>
     with WidgetsBindingObserver {
   static const _frecuencia = 16000;
   static const _canalAndroid = MethodChannel('frenos_cerna/escucha');
-  // Vosk reconoce «Serna» para la pronunciación de «Cerna».
-  static const _fraseActivacion = 'oye serna';
+  // Vosk puede escribir «Cerna» como «Serna».
+  static const _nombresActivacion = ['cerna', 'serna'];
+  static final _patronActivacion = RegExp(r'^oye\s+([a-záéíóúüñ]+)$');
+  static const _diagnosticoVosk = bool.fromEnvironment(
+    'CERNA_DIAGNOSTICO_VOSK',
+  );
   static const _modeloUrl =
       'https://alphacephei.com/vosk/models/vosk-model-small-es-0.42.zip';
 
@@ -246,6 +250,17 @@ class _AsistenteGlobalState extends State<AsistenteGlobal>
     }
   }
 
+  // Compara las letras por posición, sin contar letras desplazadas.
+  static bool _coincideNombre(String palabra) {
+    return _nombresActivacion.any((nombre) {
+      var coincidencias = 0;
+      for (var i = 0; i < nombre.length && i < palabra.length; i++) {
+        if (palabra[i] == nombre[i]) coincidencias++;
+      }
+      return coincidencias >= 2;
+    });
+  }
+
   Future<void> _detectar(Recognizer detector, Uint8List pcm) async {
     final usuario = _usuario;
     try {
@@ -254,7 +269,17 @@ class _AsistenteGlobalState extends State<AsistenteGlobal>
       final datos =
           jsonDecode(await detector.getResult()) as Map<String, dynamic>;
       final texto = datos['text'];
-      if (texto is String && texto.trim().toLowerCase() == _fraseActivacion) {
+      if (texto is! String) return;
+      final palabra = _patronActivacion
+          .firstMatch(texto.trim().toLowerCase())
+          ?.group(1);
+      if (palabra == null) return;
+      final activar = _coincideNombre(palabra);
+      // Registra únicamente la palabra después de «oye» y la decisión.
+      if (kDebugMode && _diagnosticoVosk) {
+        debugPrint('Cerna Vosk: después de oye="$palabra", activar=$activar');
+      }
+      if (activar) {
         await detector.reset();
         if (_escuchar && _usuario == usuario && _sesion == null) {
           _activar();

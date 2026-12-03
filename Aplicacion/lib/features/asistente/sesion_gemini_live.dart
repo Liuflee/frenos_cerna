@@ -46,19 +46,13 @@ class SesionGeminiLive {
       const Duration(seconds: 15),
       () => cerrar('Gemini no respondió a tiempo.'),
     );
-    final token = await _pedirToken();
+    // Prepara el audio local mientras Supabase obtiene el token temporal.
+    final (token, audioListo) = await (_pedirToken(), _prepararAudio()).wait;
     if (_cerrada || token == null) return;
-
-    try {
-      if (!_audio.isInitialized) await _audio.init();
-    } catch (error) {
-      debugPrint(
-        'Cerna: inicialización de audio fallida (${error.runtimeType}).',
-      );
+    if (!audioListo) {
       cerrar('No se pudo iniciar la reproducción de audio de Cerna.');
       return;
     }
-    if (_cerrada) return;
 
     try {
       final direccion = Uri.https(
@@ -132,6 +126,27 @@ class SesionGeminiLive {
         'Cerna: apertura de Gemini Live fallida (${error.runtimeType}).',
       );
       cerrar('Supabase entregó el token, pero no se pudo abrir Gemini Live.');
+    }
+  }
+
+  static Future<bool>? _inicioAudio;
+
+  Future<bool> _prepararAudio() {
+    // Reutiliza una inicialización pendiente si la sesión anterior se cerró.
+    return _inicioAudio ??= _iniciarReproductor().whenComplete(
+      () => _inicioAudio = null,
+    );
+  }
+
+  Future<bool> _iniciarReproductor() async {
+    try {
+      if (!_audio.isInitialized) await _audio.init();
+      return true;
+    } catch (error) {
+      debugPrint(
+        'Cerna: inicialización de audio fallida (${error.runtimeType}).',
+      );
+      return false;
     }
   }
 
