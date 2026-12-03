@@ -28,9 +28,10 @@ class SesionGeminiLive {
   final _canceladas = <String>{};
   WebSocket? _socket;
   AudioSource? _fuente;
-  Timer? _espera, _duracion, _finAudio;
+  Timer? _espera, _duracion, _finAudio, _renovacion;
   bool _cerrada = false;
   bool _lista = false;
+  bool _solicitada = false;
   bool _turnoSaludoCompleto = false;
   bool _saludoConAudio = false;
   bool _saludoFinalizado = false;
@@ -41,19 +42,29 @@ class SesionGeminiLive {
   bool get lista => _saludoFinalizado && !_cerrada;
 
   Future<void> conectar() async {
-    _duracion = Timer(const Duration(seconds: 95), () => cerrar());
-    _espera = Timer(
-      const Duration(seconds: 15),
-      () => cerrar('Gemini no respondió a tiempo.'),
-    );
-    // Prepara el audio local mientras Supabase obtiene el token temporal.
-    final (token, audioListo) = await (_pedirToken(), _prepararAudio()).wait;
+    // Separa la solicitud del token, el reproductor y la conexión a Gemini.
+    final token = await _pedirToken();
     if (_cerrada || token == null) return;
-    if (!audioListo) {
+    try {
+      if (!_audio.isInitialized) {
+        await _audio.init().timeout(const Duration(seconds: 8));
+      }
+    } catch (error) {
+      debugPrint(
+        'Cerna: inicialización de audio fallida (${error.runtimeType}).',
+      );
       cerrar('No se pudo iniciar la reproducción de audio de Cerna.');
       return;
     }
+    if (_cerrada) return;
 
+    _espera = Timer(const Duration(seconds: 15), () {
+      final detalle = _socket == null
+          ? 'No se pudo abrir la conexión con Gemini a tiempo.'
+          : 'Gemini no confirmó la configuración de la sesión a tiempo.';
+      debugPrint('Cerna: $detalle');
+      cerrar(detalle);
+    });
     try {
       final direccion = Uri.https(
         'generativelanguage.googleapis.com',
@@ -129,27 +140,6 @@ class SesionGeminiLive {
     }
   }
 
-  static Future<bool>? _inicioAudio;
-
-  Future<bool> _prepararAudio() {
-    // Reutiliza una inicialización pendiente si la sesión anterior se cerró.
-    return _inicioAudio ??= _iniciarReproductor().whenComplete(
-      () => _inicioAudio = null,
-    );
-  }
-
-  Future<bool> _iniciarReproductor() async {
-    try {
-      if (!_audio.isInitialized) await _audio.init();
-      return true;
-    } catch (error) {
-      debugPrint(
-        'Cerna: inicialización de audio fallida (${error.runtimeType}).',
-      );
-      return false;
-    }
-  }
-
   Future<String?> _pedirToken() async {
     try {
       final respuesta = await SupabaseDatabase.client.functions
@@ -212,16 +202,20 @@ class SesionGeminiLive {
     final datos = jsonDecode(texto) as Map<String, dynamic>;
     if (!_lista && datos.containsKey('setupComplete')) {
       _lista = true;
-      _reiniciarEspera();
-      // Pide el saludo cuando Gemini confirma que configuró la sesión.
-      _enviar({
-        'realtimeInput': {
-          'text':
-              'Di en español exactamente: ¿Qué necesitas? '
-              'Luego espera la consulta. No uses herramientas para este saludo.',
-        },
-      });
+      _espera?.cancel();
+      if (_solicitada) {
+        _pedirSaludo();
+      } else {
+        // Empieza a contar cuando Gemini confirma la conexión.
+        _renovacion = Timer(const Duration(minutes: 9, seconds: 30), cerrar);
+      }
     }
+
+    // Una conexión en espera cede el lugar si Google anuncia su cierre.
+    if (!_solicitada && datos.containsKey('goAway')) {
+      cerrar();
+    }
+    if (!_solicitada || _cerrada) return;
 
     final cancelacion = datos['toolCallCancellation'];
     if (cancelacion is Map && cancelacion['ids'] is List) {
@@ -365,6 +359,26 @@ class SesionGeminiLive {
     }
   }
 
+  // El comando de voz habilita el saludo y cancela la rotación en espera.
+  void activar() {
+    if (_cerrada || _solicitada) return;
+    _solicitada = true;
+    _renovacion?.cancel();
+    if (_lista) _pedirSaludo();
+  }
+
+  void _pedirSaludo() {
+    _duracion = Timer(const Duration(seconds: 95), cerrar);
+    _reiniciarEspera();
+    _enviar({
+      'realtimeInput': {
+        'text':
+            'Con la voz y el tono indicados, di exactamente: ¿Qué necesitas? '
+            'Luego espera la consulta. No uses herramientas para este saludo.',
+      },
+    });
+  }
+
   void _reiniciarEspera() {
     if (_cerrada || _operaciones > 0 || _fuente != null) return;
     _espera?.cancel();
@@ -376,6 +390,7 @@ class SesionGeminiLive {
     _cerrada = true;
     _espera?.cancel();
     _duracion?.cancel();
+    _renovacion?.cancel();
     _terminarAudio();
     final socket = _socket;
     if (socket != null) unawaited(socket.close());

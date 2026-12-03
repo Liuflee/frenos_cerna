@@ -37,7 +37,8 @@ Deno.serve(async (request) => {
         headers: { "Content-Type": "application/json", "x-goog-api-key": clave },
         body: JSON.stringify({
           uses: 1,
-          expireTime: new Date(ahora + 120_000).toISOString(),
+          // Cubre la rotación a los 9:30 y deja margen para una consulta activa.
+          expireTime: new Date(ahora + 12 * 60_000).toISOString(),
           newSessionExpireTime: new Date(ahora + 30_000).toISOString(),
           // Bloquea el modelo y permite que Flutter aporte el resto de la configuración.
           bidiGenerateContentSetup: { model: modelo },

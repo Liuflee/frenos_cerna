@@ -53,7 +53,8 @@ class _AsistenteGlobalState extends State<AsistenteGlobal>
   Future<void>? _cargaModelo;
   Model? _modelo;
   Recognizer? _detector;
-  SesionGeminiLive? _sesion;
+  SesionGeminiLive? _sesion, _conexionPreparada;
+  Timer? _reintentoConexion;
   ({VentaPendiente venta, String id, Completer<bool> decision})? _confirmacion;
   String? _usuario, _aviso, _resultado;
   bool _primerPlano = true;
@@ -86,6 +87,7 @@ class _AsistenteGlobalState extends State<AsistenteGlobal>
           usuario == _usuario) {
         return;
       }
+      _cerrarConexionPreparada();
       _sesion?.cerrar();
       _limpiarAudio();
       setState(() {
@@ -163,6 +165,7 @@ class _AsistenteGlobalState extends State<AsistenteGlobal>
           onDone: _falloMicrofono,
         );
         if (!_esAndroid || _servicioActivo) _estado(() => _aviso = null);
+        _prepararConexion();
         if (_detector == null) {
           _cargaModelo ??= _cargarDetector().whenComplete(
             () => _cargaModelo = null,
@@ -189,6 +192,7 @@ class _AsistenteGlobalState extends State<AsistenteGlobal>
   Future<void> _detenerMicrofono() async {
     final anterior = _microfono;
     _microfono = null;
+    _cerrarConexionPreparada();
     try {
       if (anterior != null) {
         await anterior.cancel();
@@ -216,6 +220,17 @@ class _AsistenteGlobalState extends State<AsistenteGlobal>
       _detector = await vosk.createRecognizer(
         model: _modelo!,
         sampleRate: _frecuencia,
+        // Da prioridad al comando y permite rechazar voz ajena o palabras sueltas.
+        grammar: const [
+          'oye serna',
+          'oye',
+          'serna',
+          // Ofrece alternativas a Vosk para que no las fuerce a «serna».
+          'oye cárcel',
+          'oye cáncer',
+          'oye cancela',
+          '[unk]',
+        ],
       );
       _estado(() {});
     } catch (_) {
@@ -252,6 +267,10 @@ class _AsistenteGlobalState extends State<AsistenteGlobal>
 
   // Compara las letras por posición, sin contar letras desplazadas.
   static bool _coincideNombre(String palabra) {
+    // Estas palabras se parecen al comando, pero deben quedar rechazadas.
+    if (const {'cacel', 'cárcel', 'cáncer', 'cancela'}.contains(palabra)) {
+      return false;
+    }
     return _nombresActivacion.any((nombre) {
       var coincidencias = 0;
       for (var i = 0; i < nombre.length && i < palabra.length; i++) {
@@ -273,11 +292,13 @@ class _AsistenteGlobalState extends State<AsistenteGlobal>
       final palabra = _patronActivacion
           .firstMatch(texto.trim().toLowerCase())
           ?.group(1);
-      if (palabra == null) return;
-      final activar = _coincideNombre(palabra);
-      // Registra únicamente la palabra después de «oye» y la decisión.
+      final activar = palabra != null && _coincideNombre(palabra);
+      // Muestra también los comandos rechazados en el APK de diagnóstico.
       if (kDebugMode && _diagnosticoVosk) {
-        debugPrint('Cerna Vosk: después de oye="$palabra", activar=$activar');
+        debugPrint(
+          'Cerna Vosk: texto=${jsonEncode(texto)}, '
+          'después de oye=${jsonEncode(palabra)}, activar=$activar',
+        );
       }
       if (activar) {
         await detector.reset();
@@ -307,7 +328,48 @@ class _AsistenteGlobalState extends State<AsistenteGlobal>
       return;
     }
     _audioDetector.clear();
-    final sesion = SesionGeminiLive(
+    _reintentoConexion?.cancel();
+    _reintentoConexion = null;
+    final preparada = _conexionPreparada;
+    _conexionPreparada = null;
+    final sesion = preparada ?? _crearSesion(usuario);
+    _estado(() {
+      _sesion = sesion;
+      _aviso = null;
+      _resultado = null;
+    });
+    sesion.activar();
+    if (preparada == null) unawaited(sesion.conectar());
+  }
+
+  // Mantiene una conexión sin transmitir el micrófono mientras Vosk escucha.
+  void _prepararConexion() {
+    final usuario = _usuario;
+    if (!_esAndroid ||
+        usuario == null ||
+        !_escuchar ||
+        _microfono == null ||
+        _sesion != null ||
+        _conexionPreparada != null ||
+        _reintentoConexion != null) {
+      return;
+    }
+    final conexion = _crearSesion(usuario);
+    _conexionPreparada = conexion;
+    unawaited(conexion.conectar());
+  }
+
+  void _cerrarConexionPreparada() {
+    _reintentoConexion?.cancel();
+    _reintentoConexion = null;
+    final conexion = _conexionPreparada;
+    _conexionPreparada = null;
+    conexion?.cerrar();
+  }
+
+  SesionGeminiLive _crearSesion(String usuario) {
+    late final SesionGeminiLive sesion;
+    sesion = SesionGeminiLive(
       acciones: AccionesCerna(usuario, _pedirConfirmacion),
       alEscuchar: () => _estado(() {}),
       alResponder: (respuesta) => _estado(() => _resultado = respuesta),
@@ -315,18 +377,27 @@ class _AsistenteGlobalState extends State<AsistenteGlobal>
         if (_confirmacion?.id == id) _decidir(false);
       },
       alTerminar: (aviso) {
-        _decidir(false);
-        _limpiarAudio();
-        _sesion = null;
-        _estado(() => _aviso = aviso);
+        if (_conexionPreparada == sesion) {
+          _conexionPreparada = null;
+          // La rotación es inmediata y un fallo de red espera antes de reintentar.
+          _reintentoConexion = Timer(
+            aviso == null ? Duration.zero : const Duration(seconds: 15),
+            () {
+              _reintentoConexion = null;
+              _prepararConexion();
+            },
+          );
+        } else if (_sesion == sesion) {
+          _decidir(false);
+          _limpiarAudio();
+          _sesion = null;
+          _estado(() => _aviso = aviso);
+          // Después de la consulta, la siguiente conexión empieza sin historial.
+          scheduleMicrotask(_prepararConexion);
+        }
       },
     );
-    _estado(() {
-      _sesion = sesion;
-      _aviso = null;
-      _resultado = null;
-    });
-    unawaited(sesion.conectar());
+    return sesion;
   }
 
   Future<bool> _pedirConfirmacion(VentaPendiente venta, String id) {
@@ -372,6 +443,7 @@ class _AsistenteGlobalState extends State<AsistenteGlobal>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _terminando = true;
+    _cerrarConexionPreparada();
     unawaited(_auth?.cancel());
     _sesion?.cerrar();
     unawaited(
