@@ -1,3 +1,4 @@
+
 import 'package:frenos_cerna/core/tema/paleta_taller.dart';
 // Importa Flutter y las consultas existentes de ventas.
 import 'package:material_ui/material_ui.dart';
@@ -15,6 +16,11 @@ class PaginaDatos extends StatefulWidget {
 
 class _PaginaDatosState extends State<PaginaDatos> {
   late Future<List<VentaRegistro>> _ventas; // Conserva la consulta actual.
+
+  // Colores de cabecera que se alternan entre las columnas.
+  static const Color _rojoClaro = Color.fromARGB(255, 253, 116, 116);
+  static const Color _rojoOscuro = Color.fromARGB(255, 207, 81, 81);
+
   @override // Consulta las ventas al abrir la página.
   void initState() {
     super.initState();
@@ -23,6 +29,7 @@ class _PaginaDatosState extends State<PaginaDatos> {
 
   @override // Construye la vista de datos reales.
   Widget build(BuildContext context) => PaginaTematica(builder: _pagina);
+
   Widget _pagina(BuildContext context) => EstructuraPagina(
     titulo: 'Datos',
     activo: 'Datos',
@@ -78,11 +85,30 @@ class _PaginaDatosState extends State<PaginaDatos> {
             const SizedBox(
               height: 28,
             ), // Separa los indicadores de los registros.
-            Expanded(
+            SizedBox(
+              width: double.infinity,
+              height: 350,
               child: TablaDatos(
-                nombresColumnas: const ['CLIENTE', 'VEHÍCULO', 'TOTAL'],
-                camposColumnas: const ['cliente', 'vehiculo', 'total'],
-                anchosColumnas: const [3, 3, 2],
+                nombresColumnas: const [
+                  'CLIENTE',
+                  'VEHÍCULO',
+                  'TOTAL',
+                ],
+                camposColumnas: const [
+                  'cliente',
+                  'vehiculo',
+                  'total',
+                ],
+                anchosColumnas: const [
+                  3,
+                  3,
+                  2,
+                ],
+                coloresEncabezados: const [
+                  _rojoClaro,
+                  _rojoOscuro,
+                  _rojoClaro,
+                ],
                 filas: ventas
                     .map(
                       (venta) => <String, dynamic>{
