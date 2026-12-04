@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart'
     show kIsWeb, defaultTargetPlatform, TargetPlatform;
 import 'package:frenos_cerna/features/asistente/asistente_global.dart';
@@ -28,6 +30,7 @@ import 'package:flutter/foundation.dart';
 import 'package:frenos_cerna/core/navigation/nav_rutas.dart';
 
 import 'package:frenos_cerna/core/data/supabase_database.dart';
+import 'package:frenos_cerna/features/notificaciones/data/servicio_push.dart';
 
 import 'package:frenos_cerna/features/autenticacion/presentation/puerta_autenticacion.dart';
 
@@ -58,6 +61,8 @@ Future<void> main() async {
   window?.show();
   window?.focus();
   runApp(const MiAplicacion());
+  // No retrasa el acceso si Firebase o la red todavía no están disponibles.
+  unawaited(ServicioPush.instancia.iniciar());
 }
 
 // Se crea la clase principal de la aplicación

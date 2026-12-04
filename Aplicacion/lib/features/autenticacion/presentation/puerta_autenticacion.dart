@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'package:frenos_cerna/core/data/supabase_database.dart';
+import 'package:frenos_cerna/features/notificaciones/data/servicio_push.dart';
 import 'package:frenos_cerna/features/autenticacion/data/autenticacion_repository.dart';
 import 'package:frenos_cerna/features/autenticacion/presentation/pagina_autenticacion.dart';
 import 'package:frenos_cerna/features/inicio/pagina_inicio.dart';
@@ -159,9 +160,7 @@ class _ErrorPerfil extends StatelessWidget {
                     // Conserva las medidas y la función de la acción original.
                     tipoBoton: 'filled',
 
-                    onPressed: () => SupabaseDatabase.client.auth.signOut(
-                      scope: SignOutScope.local,
-                    ),
+                    onPressed: () => ServicioPush.instancia.cerrarSesion(),
                     child: const Text('Cerrar sesión'),
                   ),
                 ],

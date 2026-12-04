@@ -28,6 +28,9 @@ migrate_working_dir/
 
 # Flutter/Dart/Pub related
 /supabase.config.json
+/android/app/google-services.json
+/supabase/.env.push
+/firebase-service-account*.json
 **/doc/api/
 **/ios/Flutter/.last_build_id
 .dart_tool/
@@ -47,6 +50,7 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+/android/.kotlin/
 
 # Widget Preview related
 .widget_preview/
