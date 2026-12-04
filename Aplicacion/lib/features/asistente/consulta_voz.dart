@@ -11,19 +11,34 @@ enum ConsultaVoz {
 
 enum PeriodoVentasVoz {
   hoy('de hoy'),
+  ayer('de ayer'),
+  semana('de los últimos siete días'),
+  semanaAnterior('de los siete días previos'),
   mes('de este mes');
 
   const PeriodoVentasVoz(this.etiqueta);
   final String etiqueta;
 
   ({String desde, String hasta}) fechas(DateTime ahora) {
-    final inicio = DateTime(
-      ahora.year,
-      ahora.month,
-      this == hoy ? ahora.day : 1,
-    );
-    final fin = DateTime(ahora.year, ahora.month, ahora.day + 1);
+    DateTime dia(int desplazamiento) =>
+        DateTime(ahora.year, ahora.month, ahora.day + desplazamiento);
+    final inicio = switch (this) {
+      hoy => dia(0),
+      ayer => dia(-1),
+      semana => dia(-6),
+      semanaAnterior => dia(-13),
+      mes => DateTime(ahora.year, ahora.month),
+    };
+    final fin = switch (this) {
+      ayer => dia(0),
+      semanaAnterior => dia(-6),
+      _ => dia(1),
+    };
     String fecha(DateTime dia) => dia.toIso8601String().split('T').first;
     return (desde: fecha(inicio), hasta: fecha(fin));
   }
 }
+
+// Sin ventas en el período base no hay una variación porcentual válida.
+double? variacionVentas(num actual, num anterior) =>
+    anterior == 0 ? null : (actual - anterior) / anterior * 100;

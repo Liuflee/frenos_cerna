@@ -30,6 +30,7 @@ class Producto {
   final int cantidad;
   final int?
   calidadId; // Conserva la calidad para precargar el formulario de edición.
+  final String? nombreCalidad;
   final int? tipoId; // Conserva la categoría existente del esquema.
 
   Producto({
@@ -40,11 +41,26 @@ class Producto {
     required this.categoria,
     required this.precio,
     required this.cantidad,
+    this.nombreCalidad,
     this.calidadId, // Mantiene la calidad existente al editar.
     this.tipoId, // Permite editar la categoría sin añadir columnas.
   });
 
-  factory Producto.fromJson(Map<String, dynamic> json) {
+  String get identificacionInventario {
+    final codigo = id.trim();
+    final identificador = codigo.isEmpty || codigo == 'sin-codigo'
+        ? (sku.trim().isEmpty ? nombre : sku.trim())
+        : codigo;
+    final calidad = nombreCalidad?.trim();
+    return calidad == null || calidad.isEmpty
+        ? identificador
+        : '$identificador $calidad';
+  }
+
+  factory Producto.fromJson(
+    Map<String, dynamic> json, {
+    String? nombreCalidad,
+  }) {
     final tipo = json['tipo_producto'];
 
     final codigo = json['codigo_producto']?.toString() ?? 'sin-codigo';
@@ -66,6 +82,7 @@ class Producto {
       precio: double.tryParse(json['precio']?.toString() ?? '0') ?? 0,
 
       cantidad: int.tryParse(json['stock']?.toString() ?? '0') ?? 0,
+      nombreCalidad: nombreCalidad,
       calidadId: (json['calidad'] as num?)
           ?.toInt(), // Recupera el identificador real de calidad.
       tipoId: (json['tipo'] as num?)?.toInt(), // Usa la clave de tipo_producto.
@@ -114,21 +131,32 @@ class _PaginaInventarioState extends State<PaginaInventario> {
 
   Future<void> _cargarProductos() async {
     try {
-      final response = await SupabaseDatabase.client
-          .from(SupabaseTables.productos)
-          .select(
-            'codigo_producto, sku, cod_barra, stock, tipo, calidad, precio, '
-            'tipo_producto(nombre_tipo)',
-          )
-          .order('codigo_producto');
-
-      final data = response as List<dynamic>;
+      final cliente = SupabaseDatabase.client;
+      final [registros, catalogo] = await Future.wait([
+        cliente
+            .from(SupabaseTables.productos)
+            .select(
+              'codigo_producto, sku, cod_barra, stock, tipo, calidad, precio, '
+              'tipo_producto(nombre_tipo)',
+            )
+            .order('codigo_producto'),
+        cliente
+            .from(SupabaseTables.calidadesProducto)
+            .select('id, nombre_calidad'),
+      ]);
 
       if (!mounted) return;
 
-      final listaProductos = data
+      final calidades = {
+        for (final calidad in catalogo)
+          calidad['id']: calidad['nombre_calidad'] as String?,
+      };
+      final listaProductos = registros
           .map(
-            (item) => Producto.fromJson(Map<String, dynamic>.from(item as Map)),
+            (registro) => Producto.fromJson(
+              registro,
+              nombreCalidad: calidades[registro['calidad']],
+            ),
           )
           .toList();
 
@@ -303,6 +331,7 @@ class _PaginaInventarioState extends State<PaginaInventario> {
                         textoAyuda: 'Buscar por producto, código o SKU',
                         camposBusqueda: [
                           (producto) => producto.sku,
+                          (producto) => producto.identificacionInventario,
                           (producto) => producto.nombre, // Busca en el nombre.
                           (producto) => producto
                               .codigoBarra, // Busca en el código de barras.
@@ -336,7 +365,7 @@ class _PaginaInventarioState extends State<PaginaInventario> {
                           final filasProductos = filtrados
                               .map(
                                 (producto) => <String, dynamic>{
-                                  'nombre': producto.nombre,
+                                  'nombre': producto.identificacionInventario,
                                   'categoria': producto.categoria,
                                   'precio':
                                       '\$${producto.precio.toStringAsFixed(0)}',
@@ -387,7 +416,7 @@ class _PaginaInventarioState extends State<PaginaInventario> {
                                 return Align(
                                   alignment: Alignment.centerLeft,
                                   child: Text(
-                                    producto.nombre,
+                                    producto.identificacionInventario,
                                     maxLines: 2,
                                     overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(

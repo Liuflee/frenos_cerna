@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_soloud/flutter_soloud.dart';
 import 'package:frenos_cerna/core/data/supabase_database.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show FunctionException;
@@ -16,14 +17,12 @@ class SesionGeminiLive {
     required this.alEscuchar,
     required this.alResponder,
     required this.alTerminar,
-    required this.alCancelarHerramienta,
   });
 
   final AccionesCerna acciones;
   final void Function() alEscuchar;
   final void Function(String) alResponder;
   final void Function(String?) alTerminar;
-  final void Function(String) alCancelarHerramienta;
   final _audio = SoLoud.instance;
   final _canceladas = <String>{};
   WebSocket? _socket;
@@ -33,16 +32,45 @@ class SesionGeminiLive {
   bool _lista = false;
   bool _solicitada = false;
   bool _turnoSaludoCompleto = false;
-  bool _saludoConAudio = false;
   bool _saludoFinalizado = false;
+  bool _continuacionPendiente = false;
+  bool _consultaRespondida = false;
+  bool _consultaPidePrecision = false;
+  bool _audioDeGemini = false;
+  Timer? _pausaContinuacion;
+  late final Map<String, Uint8List> _audiosFijos;
+
+  static const _continuacion = '¿Te ayudo con algo más?';
+  static const _nombresClips = ['saludo', 'continuacion'];
+
+  static final _cargaAudios = Future.wait(
+    _nombresClips.map((nombre) async {
+      final wav = await rootBundle.load('assets/audio/cerna/$nombre.wav');
+      // Los clips empaquetados tienen cabecera PCM WAV de 44 bytes.
+      return MapEntry(
+        nombre,
+        wav.buffer.asUint8List(wav.offsetInBytes + 44, wav.lengthInBytes - 44),
+      );
+    }),
+  ).then(Map<String, Uint8List>.fromEntries);
+  SoundHandle? _vozActiva;
   bool _turnoTerminado = false;
   int _operaciones = 0;
   String _respuesta = '';
+  String _respuestaContinuacion = '';
+  bool _esperaContinuacion = false;
 
   bool get lista => _saludoFinalizado && !_cerrada;
 
   Future<void> conectar() async {
     // Separa la solicitud del token, el reproductor y la conexión a Gemini.
+    try {
+      _audiosFijos = await _cargaAudios;
+    } catch (_) {
+      cerrar('No se pudieron cargar los audios de Cerna.');
+      return;
+    }
+    if (_cerrada) return;
     final token = await _pedirToken();
     if (_cerrada || token == null) return;
     try {
@@ -106,6 +134,7 @@ class SesionGeminiLive {
             'responseModalities': ['AUDIO'],
             // Usa la misma voz en cada sesión, desde el saludo.
             'speechConfig': {
+              'languageCode': 'es-US', // Fija el español latino de la salida.
               'voiceConfig': {
                 'prebuiltVoiceConfig': {'voiceName': 'Orus'},
               },
@@ -116,7 +145,15 @@ class SesionGeminiLive {
               {'text': instruccionesCerna},
             ],
           },
+          'realtimeInputConfig': {
+            'automaticActivityDetection': {
+              // Tolera pausas breves al dictar letras o números.
+              'silenceDurationMs': 1400,
+              'prefixPaddingMs': 300,
+            },
+          },
           'outputAudioTranscription': {},
+          'inputAudioTranscription': {},
           'tools': [
             {'functionDeclarations': herramientasCerna},
           ],
@@ -171,7 +208,14 @@ class SesionGeminiLive {
   }
 
   void enviarAudio(Uint8List pcm) {
-    if (!lista || _fuente != null || _operaciones > 0 || pcm.isEmpty) return;
+    _comprobarFinAudio();
+    if (!lista ||
+        _fuente != null ||
+        _operaciones > 0 ||
+        _continuacionPendiente ||
+        pcm.isEmpty) {
+      return;
+    }
     _enviar({
       'realtimeInput': {
         'audio': {
@@ -200,6 +244,14 @@ class SesionGeminiLive {
         ? mensaje
         : utf8.decode(mensaje as List<int>);
     final datos = jsonDecode(texto) as Map<String, dynamic>;
+    final contenido = datos['serverContent'];
+    if (contenido is Map) {
+      final transcripcion = contenido['inputTranscription'];
+      if (_esperaContinuacion && _rechazoContinuacion(transcripcion)) {
+        cerrar();
+        return;
+      }
+    }
     if (!_lista && datos.containsKey('setupComplete')) {
       _lista = true;
       _espera?.cancel();
@@ -221,7 +273,6 @@ class SesionGeminiLive {
     if (cancelacion is Map && cancelacion['ids'] is List) {
       for (final id in (cancelacion['ids'] as List).whereType<String>()) {
         _canceladas.add(id);
-        alCancelarHerramienta(id);
       }
     }
     final llamada = datos['toolCall'];
@@ -229,9 +280,14 @@ class SesionGeminiLive {
       unawaited(_responderHerramientas(llamada['functionCalls'] as List));
     }
 
-    final contenido = datos['serverContent'];
     if (contenido is! Map) return;
     if (contenido['interrupted'] == true) {
+      _continuacionPendiente = false;
+      _consultaRespondida = false;
+      _consultaPidePrecision = false;
+      _audioDeGemini = false;
+      _respuesta = '';
+      _pausaContinuacion?.cancel();
       _terminarAudio();
       _reiniciarEspera();
       return;
@@ -243,7 +299,7 @@ class SesionGeminiLive {
         if (audio is Map &&
             (audio['mimeType']?.toString().startsWith('audio/pcm') ?? false) &&
             audio['data'] is String) {
-          if (!_saludoFinalizado) _saludoConAudio = true;
+          _audioDeGemini = true;
           _reproducir(base64Decode(audio['data'] as String));
         }
       }
@@ -253,19 +309,37 @@ class SesionGeminiLive {
       _respuesta += transcripcion['text'] as String;
       alResponder(_respuesta);
     }
-    final turnoCompleto = contenido['turnComplete'] == true;
-    if (contenido['generationComplete'] == true || turnoCompleto) {
+    if (contenido['turnComplete'] == true) {
+      final huboRespuesta = _audioDeGemini || _respuesta.trim().isNotEmpty;
+      if (_operaciones == 0 && huboRespuesta) {
+        _esperaContinuacion = false;
+        final explicoCapacidades =
+            _respuesta
+                .toLowerCase()
+                .replaceAll(RegExp(r'[^a-záéíóúñ]+'), ' ')
+                .trim() ==
+            capacidadesCerna
+                .toLowerCase()
+                .replaceAll(RegExp(r'[^a-záéíóúñ]+'), ' ')
+                .trim();
+        // Una petición de datos todavía no ha producido un resultado.
+        if (!_consultaPidePrecision &&
+            (_consultaRespondida || explicoCapacidades)) {
+          _continuacionPendiente = true;
+          if (_fuente == null) _programarContinuacion();
+        }
+        _consultaRespondida = false;
+        _consultaPidePrecision = false;
+      }
+      _audioDeGemini = false;
+      // Gemini puede enviar generationComplete antes del último bloque.
+      // Cierra el flujo después de recibir turnComplete y agregar los clips.
       final fuente = _fuente;
       if (fuente != null && !_turnoTerminado) {
         _turnoTerminado = true;
         _audio.setDataIsEnded(fuente);
       }
-    }
-    if (turnoCompleto) {
-      if (!_saludoFinalizado) {
-        _turnoSaludoCompleto = true;
-        _finalizarSaludo();
-      }
+      _respuestaContinuacion = '';
       _respuesta = '';
       _reiniciarEspera();
     }
@@ -286,15 +360,25 @@ class SesionGeminiLive {
             _canceladas.contains(id)) {
           continue;
         }
+        if (nombre == 'cerrar_conversacion') {
+          cerrar();
+          return;
+        }
         final respuesta = await acciones.ejecutar(
           nombre,
           args is Map ? Map<String, dynamic>.from(args) : {},
-          id,
           () => !_cerrada && !_canceladas.contains(id),
         );
-        if (!_cerrada && !_canceladas.contains(id)) {
-          respuestas.add({'id': id, 'name': nombre, 'response': respuesta});
+        if (_cerrada || _canceladas.contains(id)) continue;
+        if (respuesta['requiere_precision'] == true) {
+          _consultaPidePrecision = true;
         }
+        if (!respuesta.containsKey('error') &&
+            respuesta['requiere_precision'] != true) {
+          _consultaRespondida = true;
+        }
+        _esperaContinuacion = false;
+        respuestas.add({'id': id, 'name': nombre, 'response': respuesta});
       }
       if (respuestas.isNotEmpty) {
         _enviar({
@@ -307,10 +391,54 @@ class SesionGeminiLive {
     }
   }
 
+  bool _rechazoContinuacion(Object? transcripcion) {
+    if (transcripcion is! Map) return false;
+    final texto = transcripcion['text'];
+    if (texto is String) _respuestaContinuacion += texto;
+    if (transcripcion['finished'] != true) return false;
+    final frase = _respuestaContinuacion
+        .toLowerCase()
+        .replaceAll(RegExp(r'[¿?¡!.,]'), '')
+        .replaceAll('á', 'a')
+        .replaceAll('é', 'e')
+        .replaceAll('í', 'i')
+        .replaceAll('ó', 'o')
+        .replaceAll('ú', 'u')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    _respuestaContinuacion = '';
+    _esperaContinuacion = false;
+    return const {
+      'no',
+      'no gracias',
+      'nada mas',
+      'nada mas gracias',
+      'no nada mas',
+      'no necesito nada mas',
+      'no necesito nada',
+      'eso es todo',
+      'no eso es todo',
+      'no muchas gracias',
+      'no por ahora',
+      'por ahora no',
+      'nada por ahora',
+      'estamos listos',
+      'listo gracias',
+      'eso seria todo',
+      'eso es todo gracias',
+      'con eso basta',
+      'no hace falta',
+      'gracias eso es todo',
+      'hasta luego',
+      'chao',
+      'adios',
+    }.contains(frase);
+  }
+
   void _reproducir(Uint8List pcm) {
     final fuente = _fuente;
     if (fuente != null) {
-      _audio.addAudioDataStream(fuente, pcm);
+      if (!_turnoTerminado) _audio.addAudioDataStream(fuente, pcm);
       return;
     }
     _espera?.cancel();
@@ -323,26 +451,46 @@ class SesionGeminiLive {
     );
     _fuente = nueva;
     _audio.addAudioDataStream(nueva, pcm);
-    final handle = _audio.play(nueva);
-    _finAudio = Timer.periodic(const Duration(milliseconds: 100), (_) {
-      if (_turnoTerminado && !_audio.getIsValidVoiceHandle(handle)) {
-        _terminarAudio();
-        _finalizarSaludo();
-        _reiniciarEspera();
-      }
+    _vozActiva = _audio.play(nueva);
+    _finAudio = Timer.periodic(
+      const Duration(milliseconds: 50),
+      (_) => _comprobarFinAudio(),
+    );
+  }
+
+  void _comprobarFinAudio() {
+    final voz = _vozActiva;
+    if (!_turnoTerminado || voz == null || _audio.getIsValidVoiceHandle(voz)) {
+      return;
+    }
+    _terminarAudio();
+    // Habilita la escucha incluso si el micrófono llega antes que el temporizador.
+    _finalizarSaludo();
+    if (_continuacionPendiente) {
+      _programarContinuacion();
+    } else {
+      _reiniciarEspera();
+    }
+  }
+
+  void _programarContinuacion() {
+    _pausaContinuacion?.cancel();
+    _pausaContinuacion = Timer(const Duration(milliseconds: 550), () {
+      if (_cerrada || !_continuacionPendiente) return;
+      _continuacionPendiente = false;
+      _esperaContinuacion = true;
+      alResponder(_continuacion);
+      _reproducir(_audiosFijos['continuacion']!);
+      _turnoTerminado = true;
+      _audio.setDataIsEnded(_fuente!);
     });
   }
 
-  // Abre el micrófono hacia Gemini después del turno y de la reproducción.
   void _finalizarSaludo() {
     if (_cerrada ||
         _saludoFinalizado ||
         !_turnoSaludoCompleto ||
         _fuente != null) {
-      return;
-    }
-    if (!_saludoConAudio) {
-      cerrar('Gemini no envió el saludo de voz.');
       return;
     }
     _saludoFinalizado = true;
@@ -352,6 +500,7 @@ class SesionGeminiLive {
   void _terminarAudio() {
     _finAudio?.cancel();
     _finAudio = null;
+    _vozActiva = null;
     final fuente = _fuente;
     _fuente = null;
     if (fuente != null) {
@@ -368,26 +517,24 @@ class SesionGeminiLive {
   }
 
   void _pedirSaludo() {
-    _duracion = Timer(const Duration(seconds: 95), cerrar);
-    _reiniciarEspera();
-    _enviar({
-      'realtimeInput': {
-        'text':
-            'Con la voz y el tono indicados, di exactamente: ¿Qué necesitas? '
-            'Luego espera la consulta. No uses herramientas para este saludo.',
-      },
-    });
+    _duracion = Timer(const Duration(minutes: 4), cerrar);
+    alResponder('¿Qué necesitas?');
+    _reproducir(_audiosFijos['saludo']!);
+    _turnoSaludoCompleto = true;
+    _turnoTerminado = true;
+    _audio.setDataIsEnded(_fuente!);
   }
 
   void _reiniciarEspera() {
     if (_cerrada || _operaciones > 0 || _fuente != null) return;
     _espera?.cancel();
-    _espera = Timer(const Duration(seconds: 20), () => cerrar());
+    _espera = Timer(const Duration(seconds: 20), cerrar);
   }
 
   void cerrar([String? aviso]) {
     if (_cerrada) return;
     _cerrada = true;
+    _pausaContinuacion?.cancel();
     _espera?.cancel();
     _duracion?.cancel();
     _renovacion?.cancel();

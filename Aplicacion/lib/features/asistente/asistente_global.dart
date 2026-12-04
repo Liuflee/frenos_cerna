@@ -8,7 +8,6 @@ import 'package:flutter/services.dart' show MethodChannel;
 import 'package:material_ui/material_ui.dart';
 import 'package:frenos_cerna/core/data/supabase_database.dart';
 import 'package:frenos_cerna/core/tema/paleta_taller.dart';
-import 'package:frenos_cerna/features/ventas/data/ventas_pendientes_repository.dart';
 import 'package:record/record.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:vosk_flutter_fixed/vosk_flutter.dart';
@@ -38,9 +37,6 @@ class _AsistenteGlobalState extends State<AsistenteGlobal>
   // Vosk puede escribir «Cerna» como «Serna».
   static const _nombresActivacion = ['cerna', 'serna'];
   static final _patronActivacion = RegExp(r'^oye\s+([a-záéíóúüñ]+)$');
-  static const _diagnosticoVosk = bool.fromEnvironment(
-    'CERNA_DIAGNOSTICO_VOSK',
-  );
   static const _modeloUrl =
       'https://alphacephei.com/vosk/models/vosk-model-small-es-0.42.zip';
 
@@ -55,7 +51,6 @@ class _AsistenteGlobalState extends State<AsistenteGlobal>
   Recognizer? _detector;
   SesionGeminiLive? _sesion, _conexionPreparada;
   Timer? _reintentoConexion;
-  ({VentaPendiente venta, String id, Completer<bool> decision})? _confirmacion;
   String? _usuario, _aviso, _resultado;
   bool _primerPlano = true;
   bool _servicioActivo = false;
@@ -107,7 +102,6 @@ class _AsistenteGlobalState extends State<AsistenteGlobal>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.inactive) return;
     _primerPlano = state == AppLifecycleState.resumed;
-    if (!_primerPlano) _decidir(false);
     if (!_primerPlano && !_servicioActivo) {
       _sesion?.cerrar();
       _limpiarAudio();
@@ -293,13 +287,6 @@ class _AsistenteGlobalState extends State<AsistenteGlobal>
           .firstMatch(texto.trim().toLowerCase())
           ?.group(1);
       final activar = palabra != null && _coincideNombre(palabra);
-      // Muestra también los comandos rechazados en el APK de diagnóstico.
-      if (kDebugMode && _diagnosticoVosk) {
-        debugPrint(
-          'Cerna Vosk: texto=${jsonEncode(texto)}, '
-          'después de oye=${jsonEncode(palabra)}, activar=$activar',
-        );
-      }
       if (activar) {
         await detector.reset();
         if (_escuchar && _usuario == usuario && _sesion == null) {
@@ -370,12 +357,9 @@ class _AsistenteGlobalState extends State<AsistenteGlobal>
   SesionGeminiLive _crearSesion(String usuario) {
     late final SesionGeminiLive sesion;
     sesion = SesionGeminiLive(
-      acciones: AccionesCerna(usuario, _pedirConfirmacion),
+      acciones: AccionesCerna(usuario),
       alEscuchar: () => _estado(() {}),
       alResponder: (respuesta) => _estado(() => _resultado = respuesta),
-      alCancelarHerramienta: (id) {
-        if (_confirmacion?.id == id) _decidir(false);
-      },
       alTerminar: (aviso) {
         if (_conexionPreparada == sesion) {
           _conexionPreparada = null;
@@ -388,37 +372,18 @@ class _AsistenteGlobalState extends State<AsistenteGlobal>
             },
           );
         } else if (_sesion == sesion) {
-          _decidir(false);
           _limpiarAudio();
           _sesion = null;
-          _estado(() => _aviso = aviso);
+          _estado(() {
+            _resultado = null;
+            _aviso = aviso;
+          });
           // Después de la consulta, la siguiente conexión empieza sin historial.
           scheduleMicrotask(_prepararConexion);
         }
       },
     );
     return sesion;
-  }
-
-  Future<bool> _pedirConfirmacion(VentaPendiente venta, String id) {
-    if (!mounted ||
-        !_primerPlano ||
-        !_escuchar ||
-        _sesion == null ||
-        _confirmacion != null) {
-      return Future.value(false);
-    }
-    final decision = Completer<bool>();
-    _estado(() => _confirmacion = (venta: venta, id: id, decision: decision));
-    return decision.future;
-  }
-
-  void _decidir(bool guardar) {
-    final confirmacion = _confirmacion;
-    if (confirmacion == null) return;
-    _confirmacion = null;
-    confirmacion.decision.complete(guardar);
-    _estado(() {});
   }
 
   void _limpiarAudio() {
@@ -478,7 +443,6 @@ class _AsistenteGlobalState extends State<AsistenteGlobal>
     );
     final escuchaActiva = !_pausada && _microfono != null;
     final sesion = _sesion;
-    final venta = _confirmacion?.venta;
     final mensaje =
         _aviso ??
         _resultado ??
@@ -561,7 +525,7 @@ class _AsistenteGlobalState extends State<AsistenteGlobal>
             ),
           ),
         ),
-        if (mensaje != null || venta != null)
+        if (mensaje != null)
           Positioned(
             bottom: margenInferior + 68,
             right: 12,
@@ -603,50 +567,7 @@ class _AsistenteGlobalState extends State<AsistenteGlobal>
                         ),
                       ],
                     ),
-                    if (venta == null)
-                      Text(
-                        mensaje!,
-                        maxLines: 5,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    if (venta != null) ...[
-                      Text(
-                        '¿Guardar venta pendiente para ${venta.nombreCliente}?',
-                      ),
-                      if (venta.patente.isNotEmpty)
-                        Text('Patente ${venta.patente}'),
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(maxHeight: 120),
-                        child: SingleChildScrollView(
-                          child: Text(
-                            venta.articulos
-                                .map((a) => '${a.cantidad} × ${a.codigo}')
-                                .join('\n'),
-                          ),
-                        ),
-                      ),
-                      Text('Total: ${venta.total.toStringAsFixed(0)} CLP'),
-                      Wrap(
-                        spacing: 8,
-                        children: [
-                          TextButton(
-                            style: TextButton.styleFrom(
-                              foregroundColor: paleta.texto,
-                            ),
-                            onPressed: () => _decidir(false),
-                            child: const Text('Cancelar'),
-                          ),
-                          FilledButton(
-                            style: FilledButton.styleFrom(
-                              backgroundColor: paleta.acento,
-                              foregroundColor: sobreAcento,
-                            ),
-                            onPressed: () => _decidir(true),
-                            child: const Text('Guardar pendiente'),
-                          ),
-                        ],
-                      ),
-                    ],
+                    Text(mensaje, maxLines: 5, overflow: TextOverflow.ellipsis),
                   ],
                 ),
               ),
