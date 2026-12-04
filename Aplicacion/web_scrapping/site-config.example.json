@@ -1,0 +1,20 @@
+{
+  "login_url": "https://italfrenos.cl/inicio-sesion",
+  "username": "#email",
+  "password": "#clave",
+  "submit": "#inicioSesion",
+  "authenticated": "a[href='/logout']",
+  "otp": "input[autocomplete=one-time-code]",
+  "verify": "button[type=submit]",
+  "imap_host": "imap.gmail.com",
+  "sender": "no-responder@italfrenos.cl",
+  "subject_regex": "",
+  "code_regex": "Este\\s+es\\s+tu\\s+c[oó]digo\\s+para\\s+iniciar\\s+sesi[oó]n\\s+con\\s+nosotros\\s*[:.]?\\s*([0-9](?:\\s*[0-9]){5})(?!\\s*[0-9])",
+  "card": ".producto",
+  "sku": ".sku",
+  "price": ".precio",
+  "price_regex": "\\$\\s*([0-9.]+)",
+  "thousands": ".",
+  "decimal": ",",
+  "next": "a[rel=next][href]"
+}
