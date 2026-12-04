@@ -1,11 +1,15 @@
 import 'package:frenos_cerna/core/data/supabase_database.dart';
 import 'package:frenos_cerna/features/ventas/data/ventas_repository.dart';
+import 'package:frenos_cerna/shared/widgets/panel_filtros.dart'
+    show normalizarFiltro;
 
 import 'package:supabase_flutter/supabase_flutter.dart'
     show PostgrestException, SupabaseClient;
 
 import 'asistente_repository.dart';
 import 'consulta_voz.dart';
+
+const capacidadesCerna = 'Puedo consultar stock, ventas, clientes y vehículos.';
 
 const instruccionesCerna =
     '''
@@ -20,19 +24,28 @@ acento o imitaciones de la voz y la emoción del interlocutor.
 Sé breve y claro. «Oye Cerna» es la frase de activación.
 Responde solo a lo que la persona pidió. Evita sugerir otras acciones.
 Si falta un dato imprescindible, pide únicamente ese dato.
-Si preguntan qué puedes hacer, responde que puedes consultar stock, ventas,
-clientes y vehículos. El asistente funciona en modo de solo consulta.
-Cuando una herramienta indique cierre_fijo, comunica solo el resultado y espera:
-la app pregunta si necesita algo más. Si el usuario se despide o pide terminar,
-llama cerrar_conversacion sin seguir hablando.
-Usa las herramientas para obtener datos reales. Si falta un código, patente o RUT,
-pide únicamente ese dato. Conserva los guiones y ceros iniciales de los códigos.
-Si hace falta el RUT, pídelo sin puntos ni guion y con su dígito verificador.
+Si preguntan qué puedes hacer, di exactamente «$capacidadesCerna»
+Cuando se complete una consulta, la app pregunta si el usuario necesita algo más.
+Una petición de datos o una elección entre coincidencias continúa la consulta.
+Espera sin formular esa pregunta. Tras ella, interpreta cualquier negativa o
+despedida clara como cierre de la conversación y llama cerrar_conversacion sin
+hablar. Si el usuario sigue con otra consulta, respóndela.
+Usa las herramientas para obtener datos reales. Si falta el nombre del cliente,
+pregunta exactamente «¿Cuál es el nombre del cliente?». Acepta un solo nombre.
+Si no entiendes el nombre, pide que lo repitan. Si consultar_cliente devuelve
+encontrado: false, di que no lo encontraste y pide el nombre nuevamente.
+En ambos casos espera a que respondan para seguir con la misma búsqueda.
+Si consultar_cliente devuelve coincidencias, di los nombres encontrados y
+pregunta «¿A cuál te refieres?». Espera la elección y vuelve a buscar con el
+nombre elegido. Si dice «a secas» o «solo», envía únicamente el nombre al que
+se refiere. Si todavía hay coincidencias idénticas, explica que el nombre
+no basta para distinguirlas. Para buscar clientes pregunta solo por el nombre.
+Si falta un código o patente, pide ese dato. Conserva los guiones y ceros iniciales.
 $instruccionesNegocioCerna
 ''';
 
 const instruccionesNegocioCerna = '''
-Trabajas con Frenos Cerna, un taller con clientes vinculados por RUT, vehículos
+Trabajas con Frenos Cerna, un taller con clientes consultables por nombre, vehículos
 por patente y productos identificados por código o SKU. Separa existencias,
 ventas registradas y compras asociadas a un vehículo.
 Usa consultar_cliente para vincular personas con vehículos y consultar_vehiculo
@@ -99,13 +112,13 @@ const herramientasCerna = [
   },
   {
     'name': 'consultar_cliente',
-    'description': 'Busca por RUT y devuelve el nombre y hasta cinco vehículos vinculados.',
+    'description': 'Busca clientes por nombre y devuelve hasta cinco vehículos si la coincidencia es única.',
     'parameters': {
       'type': 'OBJECT',
       'properties': {
-        'rut': {'type': 'STRING'},
+        'nombre': {'type': 'STRING'},
       },
-      'required': ['rut'],
+      'required': ['nombre'],
     },
   },
   {
@@ -146,7 +159,7 @@ class AccionesCerna {
     try {
       _sesion(vigente);
       final respuesta = await switch (nombre) {
-        'consultar_cliente' => _clientePorRut(datos['rut'], vigente),
+        'consultar_cliente' => _clientePorNombre(datos['nombre'], vigente),
         'consultar_stock' => _stock(datos),
         'consultar_ventas' => _ventas(datos),
         'consultar_vehiculo' => _vehiculo(datos, vigente),
@@ -282,26 +295,67 @@ class AccionesCerna {
     };
   }
 
-  Future<Map<String, Object?>> _clientePorRut(
-    Object? rut,
+  Future<Map<String, Object?>> _clientePorNombre(
+    Object? valor,
     bool Function() vigente,
   ) async {
-    final ruts = rut is String ? _rutsPosibles(rut) : <int>[];
-    if (ruts.isEmpty) {
-      throw const FormatException('Dime el RUT sin puntos ni guion.');
+    final nombre = valor is String
+        ? valor.trim().replaceAll(RegExp(r'\s+'), ' ')
+        : '';
+    if (nombre.length < 2 ||
+        nombre.length > 120 ||
+        nombre.contains(RegExp(r'[%_*\\]'))) {
+      throw const FormatException('Dime el nombre del cliente, por favor.');
     }
     final cliente = _cliente;
-    final personas = await cliente
-        .from(SupabaseTables.clientes)
-        .select('rut, nombre')
-        .inFilter('rut', ruts)
-        .limit(2);
-    _sesion(vigente);
-    if (personas.isEmpty) return {'encontrado': false};
+    final nombreNormalizado = _normalizarNombre(nombre);
+    // ILIKE ignora mayúsculas, pero distingue tildes. El filtro local descarta
+    // coincidencias espurias del patrón amplio (por ejemplo, otras vocales).
+    final patron = nombreNormalizado
+        .replaceAll(RegExp('[aeioun]'), '_')
+        .replaceAll(' ', '%');
+    final exactas = <Map<String, dynamic>>[];
+    final parciales = <Map<String, dynamic>>[];
+    const tamanoPagina = 100;
+    for (var inicio = 0; exactas.length < 6; inicio += tamanoPagina) {
+      final pagina = await cliente
+          .from(SupabaseTables.clientes)
+          .select('rut, nombre')
+          .ilike('nombre', '%$patron%')
+          .order('nombre')
+          .order('rut')
+          .range(inicio, inicio + tamanoPagina - 1);
+      _sesion(vigente);
+      for (final persona in pagina) {
+        final registrado = _normalizarNombre(
+          (persona['nombre'] as String? ?? '').trim().replaceAll(
+            RegExp(r'\s+'),
+            ' ',
+          ),
+        );
+        if (registrado == nombreNormalizado) {
+          exactas.add(persona);
+          if (exactas.length == 6) break;
+        } else if (parciales.length < 6 &&
+            registrado.contains(nombreNormalizado)) {
+          parciales.add(persona);
+        }
+      }
+      if (pagina.length < tamanoPagina) break;
+    }
+    final personas = exactas.isNotEmpty ? exactas : parciales;
+    if (personas.isEmpty) {
+      return {'encontrado': false, 'requiere_precision': true};
+    }
     if (personas.length > 1) {
-      throw const FormatException(
-        'El RUT coincide con dos clientes. Repítelo completo, incluido su verificador.',
-      );
+      return {
+        'requiere_precision': true,
+        'coincidencias': personas
+            .take(5)
+            .map((persona) => persona['nombre'])
+            .toList(),
+        'hay_mas_coincidencias': personas.length > 5,
+      };
     }
     final persona = personas.single;
     final vehiculos = await cliente
@@ -313,19 +367,26 @@ class AccionesCerna {
     _sesion(vigente);
     return {
       'encontrado': true,
-      'rut': persona['rut'],
       'nombre': persona['nombre'],
       'vehiculos': vehiculos.take(5).toList(),
       'hay_mas_vehiculos': vehiculos.length > 5,
     };
   }
 
+  String _normalizarNombre(String nombre) =>
+      normalizarFiltro(nombre)
+          .replaceAll('à', 'a')
+          .replaceAll('è', 'e')
+          .replaceAll('ì', 'i')
+          .replaceAll('ò', 'o')
+          .replaceAll('ù', 'u');
+
   Future<Map<String, Object?>> _vehiculo(
     Map<String, dynamic> datos,
     bool Function() vigente,
   ) async {
     final patente = _patente(datos['patente']);
-    final vehiculo = await SupabaseDatabase.client
+    final vehiculo = await _cliente
         .from(SupabaseTables.vehiculos)
         .select('patente, kilometraje')
         .eq('patente', patente)
@@ -364,46 +425,6 @@ class AccionesCerna {
           )
           .toList(),
     };
-  }
-
-  // Acepta el número base y el RUT completo solo si el verificador coincide.
-  static List<int> _rutsPosibles(String texto) {
-    final limpio = texto.toUpperCase().replaceAll(RegExp(r'[.\s]'), '');
-    if (!RegExp(r'^(\d{1,8}-[0-9K]|\d{1,8}[0-9K]?)$').hasMatch(limpio)) {
-      return const [];
-    }
-    final directo = int.tryParse(limpio);
-    final separado = RegExp(r'^(\d{1,8})-([0-9K])$').firstMatch(limpio);
-    final base =
-        separado?.group(1) ??
-        (limpio.length >= 8 || limpio.endsWith('K')
-            ? limpio.substring(0, limpio.length - 1)
-            : '');
-    final rut = int.tryParse(base);
-    var suma = 0;
-    if (rut != null && rut > 0) {
-      for (var i = 0; i < base.length; i++) {
-        suma += int.parse(base[base.length - 1 - i]) * (2 + i % 6);
-      }
-    }
-    final resto = 11 - suma % 11;
-    final digito = switch (resto) {
-      11 => '0',
-      10 => 'K',
-      _ => '$resto',
-    };
-    final baseDirecta = directo != null && directo > 0 && directo <= 99999999
-        ? directo
-        : null;
-    final baseValidada = rut != null && rut > 0 && limpio.endsWith(digito)
-        ? rut
-        : null;
-    // Sin separadores, prioriza la lectura como RUT completo si es válida.
-    return {
-      if (!texto.contains('.')) ?baseValidada,
-      ?baseDirecta,
-      ?baseValidada,
-    }.toList();
   }
 
   String _codigo(Object? valor) {

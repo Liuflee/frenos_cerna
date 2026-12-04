@@ -76,6 +76,59 @@ void main() {
             request: peticion,
           );
         }
+        if (peticion.method == 'GET' &&
+            peticion.url.path == '/rest/v1/cliente') {
+          final filtro = peticion.url.queryParameters['nombre'];
+          if (filtro == 'ilike.%z__d_%') {
+            return http.Response(
+              '[]',
+              200,
+              headers: headers,
+              request: peticion,
+            );
+          }
+          expect(
+            filtro,
+            anyOf('ilike.%__dr__%', 'ilike.%__dr__%s_t_%', 'ilike.%b__j_m__%'),
+          );
+          return http.Response(
+            jsonEncode([
+              if (filtro == 'ilike.%b__j_m__%') ...[
+                {'rut': 12345680, 'nombre': 'Benjamín Ignacio'},
+                {'rut': 12345678, 'nombre': 'benjamin'},
+                {'rut': 12345679, 'nombre': 'Benjamón'},
+              ] else
+                {'rut': 12345678, 'nombre': 'Andrea Soto'},
+              if (filtro == 'ilike.%__dr__%')
+                {'rut': 87654321, 'nombre': 'Andrea Vidal'},
+            ]),
+            200,
+            headers: headers,
+            request: peticion,
+          );
+        }
+        if (peticion.method == 'GET' &&
+            peticion.url.path == '/rest/v1/vehiculo_cliente' &&
+            peticion.url.queryParameters['rut_cliente'] == 'eq.12345678') {
+          return http.Response(
+            jsonEncode([
+              {'patente': 'ABCD12'},
+            ]),
+            200,
+            headers: headers,
+            request: peticion,
+          );
+        }
+        if (peticion.method == 'GET' &&
+            peticion.url.path == '/rest/v1/vehiculo_cliente') {
+          expect(peticion.url.queryParameters['patente'], 'eq.ABCD12');
+          return http.Response(
+            jsonEncode({'patente': 'ABCD12', 'kilometraje': 87000}),
+            200,
+            headers: headers,
+            request: peticion,
+          );
+        }
         fail('Petición inesperada: ${peticion.method} ${peticion.url.path}');
       }),
     );
@@ -98,6 +151,40 @@ void main() {
     expect(comparacion['diferencia_clp'], 5000);
     expect(comparacion['variacion_clp_porcentaje'], 50);
     expect(variacionVentas(5000, 0), isNull);
+    final kilometraje = await acciones.ejecutar('consultar_vehiculo', {
+      'patente': 'ABCD12',
+      'dato': 'kilometraje',
+    }, () => true);
+    expect(kilometraje, {'patente': 'ABCD12', 'kilometraje': 87000});
+    final coincidencias = await acciones.ejecutar('consultar_cliente', {
+      'nombre': 'andrea',
+    }, () => true);
+    expect(coincidencias['requiere_precision'], true);
+    expect(coincidencias['coincidencias'], ['Andrea Soto', 'Andrea Vidal']);
+    final persona = await acciones.ejecutar('consultar_cliente', {
+      'nombre': '  Andrea  Soto  ',
+    }, () => true);
+    expect(persona['nombre'], 'Andrea Soto');
+    expect(persona['vehiculos'], [
+      {'patente': 'ABCD12'},
+    ]);
+    final sinTilde = await acciones.ejecutar('consultar_cliente', {
+      'nombre': 'benjamin',
+    }, () => true);
+    expect(sinTilde['nombre'], 'benjamin');
+    expect(sinTilde['requiere_precision'], isNull);
+    final conTilde = await acciones.ejecutar('consultar_cliente', {
+      'nombre': 'Benjamín',
+    }, () => true);
+    expect(conTilde, sinTilde);
+    final conTildeGrave = await acciones.ejecutar('consultar_cliente', {
+      'nombre': 'Benjamìn',
+    }, () => true);
+    expect(conTildeGrave, sinTilde);
+    final sinCoincidencias = await acciones.ejecutar('consultar_cliente', {
+      'nombre': 'Zaida',
+    }, () => true);
+    expect(sinCoincidencias, {'encontrado': false, 'requiere_precision': true});
     final consultaNoAutorizada = await acciones.ejecutar('consultar_stock', {
       'modo': 'agotado',
     }, () => false);

@@ -33,8 +33,10 @@ class SesionGeminiLive {
   bool _solicitada = false;
   bool _turnoSaludoCompleto = false;
   bool _saludoFinalizado = false;
-  bool _cierreFijo = false;
   bool _continuacionPendiente = false;
+  bool _consultaRespondida = false;
+  bool _consultaPidePrecision = false;
+  bool _audioDeGemini = false;
   Timer? _pausaContinuacion;
   late final Map<String, Uint8List> _audiosFijos;
 
@@ -280,8 +282,11 @@ class SesionGeminiLive {
 
     if (contenido is! Map) return;
     if (contenido['interrupted'] == true) {
-      _cierreFijo = false;
       _continuacionPendiente = false;
+      _consultaRespondida = false;
+      _consultaPidePrecision = false;
+      _audioDeGemini = false;
+      _respuesta = '';
       _pausaContinuacion?.cancel();
       _terminarAudio();
       _reiniciarEspera();
@@ -294,6 +299,7 @@ class SesionGeminiLive {
         if (audio is Map &&
             (audio['mimeType']?.toString().startsWith('audio/pcm') ?? false) &&
             audio['data'] is String) {
+          _audioDeGemini = true;
           _reproducir(base64Decode(audio['data'] as String));
         }
       }
@@ -304,11 +310,28 @@ class SesionGeminiLive {
       alResponder(_respuesta);
     }
     if (contenido['turnComplete'] == true) {
-      if (_cierreFijo) {
-        _cierreFijo = false;
-        _continuacionPendiente = true;
-        if (_fuente == null) _programarContinuacion();
+      final huboRespuesta = _audioDeGemini || _respuesta.trim().isNotEmpty;
+      if (_operaciones == 0 && huboRespuesta) {
+        _esperaContinuacion = false;
+        final explicoCapacidades =
+            _respuesta
+                .toLowerCase()
+                .replaceAll(RegExp(r'[^a-záéíóúñ]+'), ' ')
+                .trim() ==
+            capacidadesCerna
+                .toLowerCase()
+                .replaceAll(RegExp(r'[^a-záéíóúñ]+'), ' ')
+                .trim();
+        // Una petición de datos todavía no ha producido un resultado.
+        if (!_consultaPidePrecision &&
+            (_consultaRespondida || explicoCapacidades)) {
+          _continuacionPendiente = true;
+          if (_fuente == null) _programarContinuacion();
+        }
+        _consultaRespondida = false;
+        _consultaPidePrecision = false;
       }
+      _audioDeGemini = false;
       // Gemini puede enviar generationComplete antes del último bloque.
       // Cierra el flujo después de recibir turnComplete y agregar los clips.
       final fuente = _fuente;
@@ -347,13 +370,15 @@ class SesionGeminiLive {
           () => !_cerrada && !_canceladas.contains(id),
         );
         if (_cerrada || _canceladas.contains(id)) continue;
-        final completada = !respuesta.containsKey('error');
-        if (completada) _cierreFijo = true;
-        respuestas.add({
-          'id': id,
-          'name': nombre,
-          'response': {...respuesta, if (completada) 'cierre_fijo': true},
-        });
+        if (respuesta['requiere_precision'] == true) {
+          _consultaPidePrecision = true;
+        }
+        if (!respuesta.containsKey('error') &&
+            respuesta['requiere_precision'] != true) {
+          _consultaRespondida = true;
+        }
+        _esperaContinuacion = false;
+        respuestas.add({'id': id, 'name': nombre, 'response': respuesta});
       }
       if (respuestas.isNotEmpty) {
         _enviar({
@@ -375,6 +400,10 @@ class SesionGeminiLive {
         .toLowerCase()
         .replaceAll(RegExp(r'[¿?¡!.,]'), '')
         .replaceAll('á', 'a')
+        .replaceAll('é', 'e')
+        .replaceAll('í', 'i')
+        .replaceAll('ó', 'o')
+        .replaceAll('ú', 'u')
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
     _respuestaContinuacion = '';
@@ -389,6 +418,20 @@ class SesionGeminiLive {
       'no necesito nada',
       'eso es todo',
       'no eso es todo',
+      'no muchas gracias',
+      'no por ahora',
+      'por ahora no',
+      'nada por ahora',
+      'estamos listos',
+      'listo gracias',
+      'eso seria todo',
+      'eso es todo gracias',
+      'con eso basta',
+      'no hace falta',
+      'gracias eso es todo',
+      'hasta luego',
+      'chao',
+      'adios',
     }.contains(frase);
   }
 

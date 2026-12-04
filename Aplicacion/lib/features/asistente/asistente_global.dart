@@ -374,7 +374,10 @@ class _AsistenteGlobalState extends State<AsistenteGlobal>
         } else if (_sesion == sesion) {
           _limpiarAudio();
           _sesion = null;
-          _estado(() => _aviso = aviso);
+          _estado(() {
+            _resultado = null;
+            _aviso = aviso;
+          });
           // Después de la consulta, la siguiente conexión empieza sin historial.
           scheduleMicrotask(_prepararConexion);
         }
