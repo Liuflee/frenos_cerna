@@ -249,6 +249,15 @@ class _PaginaEditarClienteState extends State<PaginaEditarCliente> {
                     550,
                     130,
                   ], // Conserva el ancho y las proporciones del historial.
+                    // Colores alternados de los encabezados de las columnas.
+                  coloresEncabezados: [
+                    PaletaTaller.de(context).adaptar(
+                      const Color.fromARGB(255, 253, 116, 116),
+                    ),
+                    PaletaTaller.de(context).adaptar(
+                      const Color.fromARGB(255, 207, 81, 81),
+                    ),
+                  ],
                   filas: _ventas
                       .map(
                         (venta) => <String, dynamic>{

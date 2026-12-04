@@ -1,3 +1,4 @@
+
 import 'package:frenos_cerna/shared/widgets/navegacion_inferior.dart';
 import 'package:frenos_cerna/core/tema/paleta_taller.dart';
 import 'package:frenos_cerna/features/clientes/pagina_ver_cliente.dart'; // Abre el perfil sin edición.
@@ -24,13 +25,9 @@ import 'package:frenos_cerna/shared/widgets/carta_navegacion.dart';
 // Modelo que representa los datos de un cliente en la aplicación.
 class Cliente {
   final String id;
-
   final String nombre;
-
   final String numero;
-
   final String ultimaVenta;
-
   final String vehiculo;
   final List<String> vehiculos;
   final List<String> patentesVehiculos;
@@ -60,6 +57,7 @@ class Cliente {
           return partes.isEmpty ? patente : '${partes.join(' ')} ($patente)';
         })
         .toList();
+
     return Cliente(
       id: json['rut']?.toString() ?? 'sin-rut',
       nombre: (json['nombre'] ?? 'Sin nombre').toString(),
@@ -94,7 +92,6 @@ class _PaginaClientesState extends State<PaginaClientes> {
 
   // Variables para controlar la carga de datos y sus posibles errores.
   bool _cargando = true;
-
   String? _error;
 
   @override
@@ -147,11 +144,15 @@ class _PaginaClientesState extends State<PaginaClientes> {
 
   @override
   Widget build(BuildContext context) => PaginaTematica(builder: _pagina);
+
   Widget _pagina(BuildContext context) {
     return Scaffold(
       // Accesos principales en pantallas pequeñas.
       drawer: MenuLateral.desplegable(context, activo: 'Clientes'),
-      bottomNavigationBar: NavegacionInferior.para(context, activo: 'Clientes'),
+      bottomNavigationBar: NavegacionInferior.para(
+        context,
+        activo: 'Clientes',
+      ),
       backgroundColor: PaletaTaller.de(context).fondo,
 
       // Obtiene el ancho y alto disponibles para reproducir la estructura de Inicio.
@@ -184,40 +185,52 @@ class _PaginaClientesState extends State<PaginaClientes> {
                     Expanded(
                       child: Container(
                         width: double.infinity,
-                        padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+                        padding: const EdgeInsets.all(20.0),
 
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.end,
                           children: [
-                            // Alinea la tarjeta con el borde visible derecho de la tabla.
+                            // Alinea el botón con el borde visible derecho de la tabla.
                             Padding(
-                              padding: const EdgeInsets.only(right: 14), // Reserva el mismo espacio lateral que TablaDatos.
-                              child: CartaNavegacion(
-                                ancho: 240, // Define el ancho deseado sin superar el espacio disponible del contenedor.
-                                alto: 70, // Da espacio al icono y al texto de la tarjeta.
-                                texto: 'AÑADIR CLIENTE', // Describe la acción de navegación.
-                                icono: Icons.person_add_alt_1, // Identifica visualmente el registro de clientes.
-                                color: PaletaTaller.de(context).adaptar(
-                                  Colors.grey[400]!,
-                                ), // Conserva el color de la acción anterior.
-                                alPresionar: () async {
-                                  // Abre el formulario al pulsar la tarjeta.
-                                  final actualizado =
-                                      await Navigator.push<bool>(
-                                        context, // Utiliza la navegación de la página actual.
-                                        MaterialPageRoute(
-                                          builder: (context) =>
-                                              const PaginaCrearCliente(), // Construye el formulario de registro.
-                                        ), // Finaliza la ruta del formulario.
-                                      ); // Espera el resultado del registro.
-                                  if (!mounted) return; // Evita recargar una página que ya se cerró.
-                                  if (actualizado == true) {
-                                    // Comprueba si se registró un cliente.
-                                    await _cargarClientes(); // Actualiza la tabla conservando la búsqueda y el filtro.
-                                  } // Finaliza la actualización condicional.
-                                }, // Finaliza la acción de la tarjeta.
-                              ), // Finaliza la tarjeta reutilizable.
-                            ), // Finaliza la alineación con la tabla.
+                              padding: const EdgeInsets.only(right: 14),
+                              child: Align(
+                                alignment: Alignment.centerRight,
+                                child: CartaNavegacion.accion(
+                                  onPressed: () async {
+                                    // Abre el formulario al pulsar el botón.
+                                    final actualizado =
+                                        await Navigator.push<bool>(
+                                      context,
+                                      MaterialPageRoute(
+                                        builder: (context) =>
+                                            const PaginaCrearCliente(),
+                                      ),
+                                    );
+
+                                    if (!mounted) return;
+
+                                    if (actualizado == true) {
+                                      await _cargarClientes();
+                                    }
+                                  },
+                                  icon: const Icon(
+                                    Icons.person_add_alt_1,
+                                  ),
+                                  label: const Text('AÑADIR CLIENTE'),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor:
+                                        PaletaTaller.de(context).adaptar(
+                                      const Color(0xFFB7B7B7),
+                                    ),
+                                    foregroundColor:
+                                        PaletaTaller.de(context).adaptar(
+                                      Colors.black,
+                                      tinta: true,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
 
                             const SizedBox(height: 20),
 
@@ -236,19 +249,14 @@ class _PaginaClientesState extends State<PaginaClientes> {
                               Expanded(
                                 // Panel reutilizable que combina buscador, categoría y tabla.
                                 child: PanelFiltros<Cliente>(
-                                  datos: clientes, // Filtra los clientes recuperados de Supabase.
-                                  textoAyuda: 'Buscar cliente', // Describe toda la búsqueda disponible.
+                                  datos: clientes,
+                                  textoAyuda: 'Buscar cliente',
                                   camposBusqueda: [
-                                    (cliente) =>
-                                        cliente.nombre, // Busca en el nombre.
-                                    (cliente) => cliente.id, // Busca en el RUT.
-                                    (cliente) =>
-                                        cliente.numero, // Busca en el teléfono.
-                                    (cliente) => cliente
-                                        .vehiculo, // Busca por las patentes.
-                                    (cliente) => cliente.vehiculos.join(
-                                      ' ',
-                                    ), // Busca por marca, modelo o patente.
+                                    (cliente) => cliente.nombre,
+                                    (cliente) => cliente.id,
+                                    (cliente) => cliente.numero,
+                                    (cliente) => cliente.vehiculo,
+                                    (cliente) => cliente.vehiculos.join(' '),
                                   ],
                                   categorias: [
                                     // Permite separar clientes con y sin vehículos registrados.
@@ -257,8 +265,8 @@ class _PaginaClientesState extends State<PaginaClientes> {
                                       etiqueta: 'VEHÍCULOS',
                                       valor: (cliente) =>
                                           cliente.vehiculos.isEmpty
-                                          ? 'SIN REGISTRAR'
-                                          : 'CON VEHÍCULOS',
+                                              ? 'SIN REGISTRAR'
+                                              : 'CON VEHÍCULOS',
                                     ),
                                   ],
                                   child: (filtrados) {
@@ -272,14 +280,15 @@ class _PaginaClientesState extends State<PaginaClientes> {
                                             'rut': cliente.id,
                                             'vehiculos':
                                                 cliente.vehiculos.isEmpty
-                                                ? 'Sin vehículos'
-                                                : cliente.vehiculos.join('\n'),
+                                                    ? 'Sin vehículos'
+                                                    : cliente.vehiculos.join('\n'),
                                             'cliente': cliente,
                                           },
                                         )
                                         .toList();
+
                                     return TablaDatos(
-                                      mostrarControles: false, // El panel ya muestra el buscador y las categorías.
+                                      mostrarControles: false,
                                       // Encabezados visibles de la tabla.
                                       nombresColumnas: const [
                                         'NOMBRE',
@@ -358,17 +367,18 @@ class _PaginaClientesState extends State<PaginaClientes> {
                                             children: [
                                               CircleAvatar(
                                                 backgroundColor:
-                                                    PaletaTaller.de(
-                                                      context,
-                                                    ).adaptar(Colors.red[300]!),
+                                                    PaletaTaller.de(context)
+                                                        .adaptar(
+                                                  Colors.red[300]!,
+                                                ),
                                                 child: Icon(
                                                   Icons.person,
                                                   color:
                                                       PaletaTaller.de(context)
                                                           .adaptar(
-                                                            Colors.black,
-                                                            tinta: true,
-                                                          ),
+                                                    Colors.black,
+                                                    tinta: true,
+                                                  ),
                                                 ),
                                               ),
                                               const SizedBox(width: 10),
@@ -379,7 +389,8 @@ class _PaginaClientesState extends State<PaginaClientes> {
                                                   overflow:
                                                       TextOverflow.ellipsis,
                                                   style: const TextStyle(
-                                                    fontWeight: FontWeight.bold,
+                                                    fontWeight:
+                                                        FontWeight.bold,
                                                   ),
                                                 ),
                                               ),
@@ -397,6 +408,7 @@ class _PaginaClientesState extends State<PaginaClientes> {
                                             overflow: TextOverflow.ellipsis,
                                           ),
                                         ),
+
                                         // Columna 4: botón de edición del cliente.
                                         4: (context, fila) {
                                           final cliente =
@@ -405,7 +417,6 @@ class _PaginaClientesState extends State<PaginaClientes> {
                                           return CartaNavegacion.accion(
                                             // Conserva las medidas y la función de la acción original.
                                             tipoBoton: 'icon',
-
                                             tooltip: 'Editar cliente',
                                             child: const Icon(
                                               Icons.edit,
@@ -414,46 +425,47 @@ class _PaginaClientesState extends State<PaginaClientes> {
                                             onPressed: () async {
                                               final actualizado =
                                                   await Navigator.push<bool>(
-                                                    context,
-                                                    MaterialPageRoute(
-                                                      builder: (context) =>
-                                                          PaginaEditarCliente(
-                                                            cliente: cliente,
-                                                          ),
-                                                    ),
-                                                  );
+                                                context,
+                                                MaterialPageRoute(
+                                                  builder: (context) =>
+                                                      PaginaEditarCliente(
+                                                    cliente: cliente,
+                                                  ),
+                                                ),
+                                              );
 
                                               // Actualiza la tabla si el cliente fue editado.
                                               if (!mounted) return;
+
                                               if (actualizado == true) {
                                                 await _cargarClientes();
                                               }
                                             },
                                           );
                                         },
+
                                         5: (context, fila) =>
                                             CartaNavegacion.accion(
-                                              tipoBoton: 'icon',
-                                              tooltip: 'Ver cliente',
-                                              onPressed: () => Navigator.push(
-                                                context,
-                                                MaterialPageRoute(
-                                                  settings: const RouteSettings(
-                                                    name: '/clients/view',
-                                                  ),
-                                                  builder: (context) =>
-                                                      PaginaVerCliente(
-                                                        cliente:
-                                                            fila['cliente']
-                                                                as Cliente,
-                                                      ),
-                                                ),
+                                          tipoBoton: 'icon',
+                                          tooltip: 'Ver cliente',
+                                          onPressed: () => Navigator.push(
+                                            context,
+                                            MaterialPageRoute(
+                                              settings: const RouteSettings(
+                                                name: '/clients/view',
                                               ),
-                                              child: const Icon(
-                                                Icons.search,
-                                                size: 28,
+                                              builder: (context) =>
+                                                  PaginaVerCliente(
+                                                cliente:
+                                                    fila['cliente'] as Cliente,
                                               ),
-                                            ), // Consulta el perfil sin habilitar edición.
+                                            ),
+                                          ),
+                                          child: const Icon(
+                                            Icons.search,
+                                            size: 28,
+                                          ),
+                                        ), // Consulta el perfil sin habilitar edición.
                                       },
                                     ); // Finaliza la tabla construida con los clientes filtrados.
                                   }, // Finaliza la construcción del contenido.
