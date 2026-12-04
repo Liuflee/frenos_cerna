@@ -15,6 +15,20 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        val push = NotificacionesPush(this)
+        push.crearCanal()
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "frenos_cerna/push")
+            .setMethodCallHandler { llamada, resultado ->
+                when (llamada.method) {
+                    "crearCanal" -> { push.crearCanal(); resultado.success(null) }
+                    "mostrar" -> {
+                        push.mostrar(llamada.argument<String>("id") ?: "precio",
+                            llamada.argument<String>("texto") ?: "")
+                        resultado.success(null)
+                    }
+                    else -> resultado.notImplemented()
+                }
+            }
         // Expone el servicio de micrófono al asistente Flutter.
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "frenos_cerna/escucha")
             .setMethodCallHandler { llamada, resultado ->

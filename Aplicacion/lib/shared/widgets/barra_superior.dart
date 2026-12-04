@@ -1,6 +1,6 @@
 import 'package:frenos_cerna/core/navigation/dimensiones_navegacion.dart';
 import 'package:frenos_cerna/core/tema/paleta_taller.dart';
-import 'package:supabase_flutter/supabase_flutter.dart'; // Permite cerrar únicamente la sesión de este dispositivo.
+import 'package:frenos_cerna/features/notificaciones/data/servicio_push.dart';
 import 'package:frenos_cerna/core/data/supabase_database.dart'; // Reutiliza la sesión autenticada.
 import 'package:frenos_cerna/features/autenticacion/presentation/puerta_autenticacion.dart'; // Regresa al acceso existente sin modificar su diseño.
 import 'package:material_ui/material_ui.dart'; // Construye la identidad, el título y las acciones de la barra compartida.
@@ -49,9 +49,7 @@ class _BarraSuperiorState extends State<BarraSuperior> {
     if (widget.onCerrarSesion != null) {
       await widget.onCerrarSesion!(); // Conserva la salida personalizada y el modo de prueba.
     } else if (SupabaseDatabase.isConfigured) {
-      await SupabaseDatabase.client.auth.signOut(
-        scope: SignOutScope.local,
-      ); // Cierra la sesión desde cualquier vista.
+      await ServicioPush.instancia.cerrarSesion();
     }
     PerfilSesion.limpiar(); // Evita conservar el nombre al volver al acceso.
     if (!navegador.mounted) {
