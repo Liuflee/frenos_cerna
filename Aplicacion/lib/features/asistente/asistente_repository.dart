@@ -4,24 +4,34 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'consulta_voz.dart';
 
-typedef ProductoConsultado = ({String codigo, String tipo, int stock});
+typedef ProductoConsultado = ({
+  String codigo,
+  String sku,
+  String tipo,
+  int stock,
+});
 
 class AsistenteRepository {
-  const AsistenteRepository();
+  const AsistenteRepository([this._clienteConfigurado]);
+
+  final SupabaseClient? _clienteConfigurado;
+  SupabaseClient get _cliente => _clienteConfigurado ?? SupabaseDatabase.client;
 
   static const _camposProducto =
-      'codigo_producto, stock, tipo_producto(nombre_tipo)';
+      'codigo_producto, sku, stock, tipo_producto(nombre_tipo)';
 
   Future<ProductoConsultado?> consultarCodigo(
     String codigo,
-    String usuarioId,
-  ) async {
-    final cliente = SupabaseDatabase.client;
+    String usuarioId, {
+    bool porSku = false,
+  }) async {
+    final cliente = _cliente;
+    final columna = porSku ? 'sku' : 'codigo_producto';
     _comprobarSesion(cliente, usuarioId);
     final fila = await cliente
         .from(SupabaseTables.productos)
         .select(_camposProducto)
-        .eq('codigo_producto', codigo)
+        .eq(columna, codigo)
         .maybeSingle();
     _comprobarSesion(cliente, usuarioId);
     if (fila != null) return _producto(fila);
@@ -33,7 +43,8 @@ class AsistenteRepository {
     final coincidencias = await cliente
         .from(SupabaseTables.productos)
         .select(_camposProducto)
-        .inFilter('codigo_producto', variantes.toList());
+        .inFilter(columna, variantes.toList())
+        .limit(2);
     _comprobarSesion(cliente, usuarioId);
     if (coincidencias.length > 1) {
       throw StateError('El código coincide con más de un producto.');
@@ -43,10 +54,11 @@ class AsistenteRepository {
 
   Future<({int cantidad, double total})> consultarVentas(
     PeriodoVentasVoz periodo,
-    String usuarioId,
-  ) async {
-    final cliente = SupabaseDatabase.client;
-    final fechas = periodo.fechas(DateTime.now());
+    String usuarioId, {
+    DateTime? ahora,
+  }) async {
+    final cliente = _cliente;
+    final fechas = periodo.fechas(ahora ?? DateTime.now());
     var cantidad = 0;
     var total = 0.0;
     int? ultimoId;
@@ -73,42 +85,40 @@ class AsistenteRepository {
   }
 
   ProductoConsultado _producto(Map<String, dynamic> fila) => (
-    codigo: fila['codigo_producto'].toString(),
+    codigo: fila['codigo_producto']?.toString() ?? '',
+    sku: fila['sku']?.toString() ?? '',
     tipo: (fila['tipo_producto'] as Map?)?['nombre_tipo']?.toString() ?? '',
     stock: (fila['stock'] as num).toInt(),
   );
 
-  Future<List<ProductoConsultado>> consultar(
+  Future<({int cantidad, List<ProductoConsultado> productos})> consultar(
     ConsultaVoz consulta,
-    String usuarioId,
-  ) async {
-    final cliente = SupabaseDatabase.client;
-    final productos = <ProductoConsultado>[];
-    String? ultimoCodigo;
-    const pagina = 200;
-    do {
-      _comprobarSesion(cliente, usuarioId);
-      var peticion = cliente
-          .from(SupabaseTables.productos)
-          .select(_camposProducto);
-      peticion = switch (consulta) {
-        ConsultaVoz.sinStock => peticion.eq('stock', 0),
-        ConsultaVoz.stockBajo => peticion.gt('stock', 0).lte('stock', 5),
-        ConsultaVoz.stockPorCodigo ||
-        ConsultaVoz.ventas => throw ArgumentError.value(consulta, 'consulta'),
-      };
-      if (ultimoCodigo != null) {
-        peticion = peticion.gt('codigo_producto', ultimoCodigo);
-      }
-      final filas = await peticion.order('codigo_producto').limit(pagina);
-      _comprobarSesion(cliente, usuarioId);
-
-      productos.addAll(filas.map(_producto));
-      if (filas.length < pagina) break;
-      ultimoCodigo = productos.last.codigo;
-    } while (true);
-
-    return productos;
+    String usuarioId, {
+    int pagina = 1,
+  }) async {
+    final cliente = _cliente;
+    _comprobarSesion(cliente, usuarioId);
+    final peticion = cliente
+        .from(SupabaseTables.productos)
+        .select(_camposProducto);
+    final filtrada = switch (consulta) {
+      ConsultaVoz.sinStock => peticion.eq('stock', 0),
+      ConsultaVoz.stockBajo => peticion.gt('stock', 0).lte('stock', 5),
+      ConsultaVoz.stockPorCodigo ||
+      ConsultaVoz.ventas => throw ArgumentError.value(consulta, 'consulta'),
+    };
+    final desde = (pagina - 1) * 10;
+    // Supabase calcula el total y solo devuelve la página pedida.
+    final resultado = await filtrada
+        .order('codigo_producto')
+        .order('sku')
+        .range(desde, desde + 9)
+        .count(CountOption.exact);
+    _comprobarSesion(cliente, usuarioId);
+    return (
+      cantidad: resultado.count,
+      productos: resultado.data.map(_producto).toList(),
+    );
   }
 
   void _comprobarSesion(SupabaseClient cliente, String usuarioId) {
