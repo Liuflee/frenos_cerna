@@ -449,6 +449,13 @@ class _VistaReservasState extends State<VistaReservas> {
                 ],
                 anchosColumnas: [3, 3, 2, 2, if (!widget.reservados) 1],
                 filas: filas,
+                coloresEncabezados: [
+                  const Color.fromARGB(255, 253, 116, 116),
+                  const Color.fromARGB(255, 207, 81, 81),
+                  const Color.fromARGB(255, 253, 116, 116),
+                  const Color.fromARGB(255, 207, 81, 81),
+                  if (!widget.reservados) const Color.fromARGB(255, 253, 116, 116),
+                ],
                 mensajeSinDatos: widget.reservados
                     ? 'No hay reservas listas.'
                     : 'No hay productos reservados.',

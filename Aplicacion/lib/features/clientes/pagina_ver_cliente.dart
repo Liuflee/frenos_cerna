@@ -329,6 +329,16 @@ class _PaginaVerClienteState extends State<PaginaVerCliente> {
               nombresColumnas: const ['NOMBRE PRODUCTO', 'EXPANDIR'],
               camposColumnas: const ['producto', ''],
               anchosColumnas: const [550, 130],
+
+              // Colores alternados de los encabezados de las columnas.
+              coloresEncabezados: [
+                PaletaTaller.de(context).adaptar(
+                  const Color.fromARGB(255, 253, 116, 116),
+                ),
+                PaletaTaller.de(context).adaptar(
+                  const Color.fromARGB(255, 207, 81, 81),
+                ),
+              ],
               filas: previa
                   .map(
                     (venta) => <String, dynamic>{
@@ -373,7 +383,7 @@ class _PaginaVerClienteState extends State<PaginaVerCliente> {
     width: double.infinity,
     padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 28),
     decoration: BoxDecoration(
-      color: PaletaTaller.de(context).adaptar(Color(0xFFF7F7F7)),
+      color: PaletaTaller.de(context).adaptar(Color.fromARGB(255, 207, 207, 207)),
       border: Border.all(
         color: PaletaTaller.de(context).adaptar(Color(0xFFE0E0E0), linea: true),
       ),

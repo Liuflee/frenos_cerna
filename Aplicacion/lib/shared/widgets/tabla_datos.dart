@@ -344,7 +344,7 @@ class _TablaDatosState extends State<TablaDatos> {
                   color: paleta.oscura
                       ? paleta.tabla
                       : widget.coloresEncabezados?[i] ?? widget.colorEncabezado,
-                  alignment: i == 0 ? Alignment.centerLeft : Alignment.center,
+                  alignment: Alignment.center,
                   padding: const EdgeInsets.symmetric(
                     horizontal: 10,
                     vertical: 8,

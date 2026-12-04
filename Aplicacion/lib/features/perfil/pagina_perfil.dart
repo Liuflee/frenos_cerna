@@ -48,17 +48,18 @@ class PaginaPerfil extends StatelessWidget {
       borderRadius: BorderRadius.circular(12),
     ), // Conserva la paleta gris del proyecto.
     child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         // Organiza los accesos de la sección.
         Text(
           tipo.nombre,
+          textAlign: TextAlign.center,
           style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
-        ), // Identifica el tipo de perfil que se administra.
+    ), // Identifica el tipo de perfil que se administra.
         const SizedBox(height: 20), // Separa el título de las tres acciones.
         Wrap(
-          spacing: 16,
-          runSpacing: 16,
+          spacing: 20,
+          runSpacing: 20,
           children: [
             // Mantiene las acciones en una fila y las adapta al ancho disponible.
             for (final modo in [
@@ -67,7 +68,7 @@ class PaginaPerfil extends StatelessWidget {
               ModoPerfil.eliminar,
             ])
               CartaNavegacion(
-                ancho: 240,
+                ancho: 280,
                 alto: 140, // Duplica el alto de las tarjetas de administración de perfiles.
                 color: PaletaTaller.de(context).adaptar(Color(0xFFBDBDBD)),
                 icono: modo == ModoPerfil.crear

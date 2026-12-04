@@ -34,7 +34,12 @@ class PaginaInformacion extends StatelessWidget {
                   .adaptar(Color(0xFFD9D9D9)),
               title: Text(pregunta.key),
               childrenPadding: const EdgeInsets.all(20),
-              children: [Text(pregunta.value, textAlign: TextAlign.left)],
+              children: [
+                Text(
+                  pregunta.value,
+                  textAlign: TextAlign.center,
+                ),
+              ],
             ),
           ),
       ],

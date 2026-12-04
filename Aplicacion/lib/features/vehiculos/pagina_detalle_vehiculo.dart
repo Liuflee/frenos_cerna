@@ -1,3 +1,4 @@
+
 import 'package:frenos_cerna/shared/widgets/navegacion_inferior.dart';
 import 'package:frenos_cerna/core/tema/paleta_taller.dart';
 import 'package:frenos_cerna/core/data/supabase_database.dart'; // Consulta el vínculo real entre vehículo y cliente.
@@ -31,6 +32,10 @@ class _PaginaDetalleVehiculoState extends State<PaginaDetalleVehiculo> {
   List<VentaRegistro> _ventas = [];
   bool _cargando = true;
   String? _error;
+
+  // Colores de cabecera que se alternan entre las columnas.
+  static const Color _rojoClaro = Color.fromARGB(255, 253, 116, 116);
+  static const Color _rojoOscuro = Color.fromARGB(255, 207, 81, 81);
 
   @override
   void initState() {
@@ -93,6 +98,7 @@ class _PaginaDetalleVehiculoState extends State<PaginaDetalleVehiculo> {
 
   @override
   Widget build(BuildContext context) => PaginaTematica(builder: _pagina);
+
   Widget _pagina(BuildContext context) {
     final esPantallaGrande = DimensionesNavegacion.anchoMenuEn(context) > 0;
 
@@ -234,102 +240,97 @@ class _PaginaDetalleVehiculoState extends State<PaginaDetalleVehiculo> {
         else
           SizedBox(
             width: double.infinity,
-            child: TablaDatos.desdeCeldas(
-              headingRowColor: WidgetStateProperty.all(
-                PaletaTaller.de(context).adaptar(Colors.red[400]!),
-              ),
-              border: TableBorder.all(
-                color: PaletaTaller.de(context)
-                    .adaptar(Colors.black, linea: true),
-                width: 2,
-              ),
-              dataRowMaxHeight: 60,
-              columns: [
-                DataColumn(
-                  label: Text(
-                    'PRODUCTOS / SERVICIOS',
-                    style: TextStyle(
-                      color: PaletaTaller.de(context)
-                          .adaptar(Colors.black, tinta: true),
-                      fontSize: 18,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-                DataColumn(
-                  label: Text(
-                    'TOTAL',
-                    style: TextStyle(
-                      color: PaletaTaller.de(context)
-                          .adaptar(Colors.black, tinta: true),
-                      fontSize: 18,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-                DataColumn(
-                  label: Text(
-                    'VER',
-                    style: TextStyle(
-                      color: PaletaTaller.de(context)
-                          .adaptar(Colors.black, tinta: true),
-                      fontSize: 18,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-              ],
-              rows: _ventas.asMap().entries.map((entrada) {
-                final indice = entrada.key;
-                final venta = entrada.value;
-                return DataRow(
-                  color: WidgetStateProperty.all(
-                    indice % 2 == 0
-                        ? PaletaTaller.de(context).adaptar(Colors.grey[200]!)
-                        : PaletaTaller.de(context).adaptar(Colors.grey[300]!),
-                  ),
-                  cells: [
-                    DataCell(
-                      Text(
-                        venta.productosResumen,
-                        style: const TextStyle(fontSize: 16),
-                      ),
-                    ),
-                    DataCell(
-                      Text(
-                        '\$${venta.total.toStringAsFixed(0).replaceAll(RegExp(r'\B(?=(\d{3})+(?!\d))'), '.')}',
-                        style: const TextStyle(fontSize: 16),
-                      ),
-                    ),
-                    DataCell(
-                      CartaNavegacion.accion(
-                        // Conserva las medidas y la función de la acción original.
-                        tipoBoton: 'icon',
+            height: 350,
+            child: TablaDatos(
+              mostrarControles: false,
 
-                        child: Icon(
-                          Icons.search,
-                          size: 30,
-                          color: PaletaTaller.de(context)
-                              .adaptar(Colors.black, tinta: true),
-                        ),
-                        onPressed: () => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (context) => PaginaDetalleVenta(
-                              idVenta: venta.id,
-                              clienteNombre: venta.clienteNombre,
-                              vehiculoNombre: venta.vehiculoNombre,
-                              total: venta.total,
-                              fecha: venta.fecha,
-                              desdeHistorial: true,
-                            ),
-                          ),
+              // Encabezados visibles de la tabla.
+              nombresColumnas: const [
+                'PRODUCTOS / SERVICIOS',
+                'TOTAL',
+                'VER',
+              ],
+
+              // Campos de cada columna (vacío si la celda es personalizada).
+              camposColumnas: const [
+                'productos',
+                'total',
+                '',
+              ],
+
+              // Ancho proporcional de cada columna.
+              anchosColumnas: const [
+                450,
+                150,
+                100,
+              ],
+
+              // Colores de cabecera alternando entre los dos rojos.
+              coloresEncabezados: const [
+                _rojoClaro,
+                _rojoOscuro,
+                _rojoClaro,
+              ],
+
+              filas: _ventas.map((venta) {
+                return <String, dynamic>{
+                  'productos': venta.productosResumen,
+                  'total':
+                      '\$${venta.total.toStringAsFixed(0).replaceAll(RegExp(r'\B(?=(\d{3})+(?!\d))'), '.')}',
+                  'venta': venta,
+                };
+              }).toList(),
+
+              celdasPersonalizadas: {
+                // Columna 0: productos y servicios de la venta.
+                0: (context, fila) {
+                  return Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      fila['productos'].toString(),
+                      style: const TextStyle(fontSize: 16),
+                    ),
+                  );
+                },
+
+                // Columna 1: total de la venta.
+                1: (context, fila) {
+                  return Text(
+                    fila['total'].toString(),
+                    style: const TextStyle(fontSize: 16),
+                  );
+                },
+
+                // Columna 2: botón para consultar el detalle de la venta.
+                2: (context, fila) {
+                  final venta = fila['venta'] as VentaRegistro;
+
+                  return CartaNavegacion.accion(
+                    // Conserva las medidas y la función de la acción original.
+                    tipoBoton: 'icon',
+
+                    child: Icon(
+                      Icons.search,
+                      size: 30,
+                      color: PaletaTaller.de(context)
+                          .adaptar(Colors.black, tinta: true),
+                    ),
+                    onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => PaginaDetalleVenta(
+                          idVenta: venta.id,
+                          clienteNombre: venta.clienteNombre,
+                          vehiculoNombre: venta.vehiculoNombre,
+                          total: venta.total,
+                          fecha: venta.fecha,
+                          desdeHistorial: true,
                         ),
                       ),
                     ),
-                  ],
-                );
-              }).toList(),
+                  );
+                },
+              },
             ),
           ),
       ],
@@ -369,7 +370,7 @@ class _PaginaDetalleVehiculoState extends State<PaginaDetalleVehiculo> {
               // Sección superior (Roja)
               Container(
                 width: double.infinity,
-                color: PaletaTaller.de(context).adaptar(Colors.red[400]!),
+                color: PaletaTaller.de(context).adaptar(const Color.fromARGB(255, 255, 105, 102)!),
                 padding: const EdgeInsets.all(20.0),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
