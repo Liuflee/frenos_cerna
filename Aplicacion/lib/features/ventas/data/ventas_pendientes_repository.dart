@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:convert'; // Codifica los borradores locales sin cambiar tablas.
+import 'dart:convert'; // Codifica borradores y copias locales anteriores.
 import 'dart:math'; // Genera identificadores locales independientes.
 
 import 'package:shared_preferences/shared_preferences.dart'; // Conserva los borradores entre sesiones.
@@ -41,7 +41,7 @@ class ArticuloVentaPendiente {
 } // Finaliza la línea de venta.
 
 class VentaPendiente {
-  // Representa una venta que todavía no existe en Supabase.
+  // Representa un borrador que todavía no descuenta existencias.
   final String id,
       rutCliente,
       nombreCliente,
@@ -122,7 +122,23 @@ class VentasPendientesRepository {
   final Future<SharedPreferences> Function() preferencias; // Permite verificar la persistencia con almacenamiento controlado.
   final Future<String> Function(VentaPendiente)
   registrar; // Envía la venta solamente al confirmar el pago.
-  final _cambios = StreamController<void>.broadcast();
+  final Future<List<Map<String, dynamic>>> Function()? leerRemoto;
+  final Future<void> Function(Map<String, dynamic>, Map<String, dynamic>?)?
+  escribirRemoto;
+  final Future<String> Function(String)? confirmarRemoto;
+  List<Map<String, dynamic>> _originales = [];
+  Timer? _sondeo;
+  late final StreamController<void> _cambios = StreamController<void>.broadcast(
+    onListen: () {
+      if (leerRemoto != null) {
+        _sondeo = Timer.periodic(
+          const Duration(seconds: 10),
+          (_) => _cambios.add(null),
+        );
+      }
+    },
+    onCancel: () => _sondeo?.cancel(),
+  );
   Stream<void> get cambios => _cambios.stream;
 
   Future<void>? _cola; // Crea la cola cuando comienza una operación local.
@@ -133,6 +149,9 @@ class VentasPendientesRepository {
       {}; // Mantiene una instancia por usuario.
   VentasPendientesRepository({
     required this.clave,
+    this.leerRemoto,
+    this.escribirRemoto,
+    this.confirmarRemoto,
     Future<SharedPreferences> Function()? preferencias,
     Future<String> Function(VentaPendiente)? registrar,
   }) : preferencias = preferencias ?? SharedPreferences.getInstance,
@@ -144,7 +163,54 @@ class VentasPendientesRepository {
         : 'local'; // Evita mezclar cuentas del mismo equipo.
     return _instancias.putIfAbsent(
       usuario,
-      () => VentasPendientesRepository(clave: 'ventas_pendientes_v1_$usuario'),
+      () => VentasPendientesRepository(
+        clave: 'ventas_pendientes_v1_$usuario',
+        leerRemoto: usuario == 'local'
+            ? null
+            : () async {
+                if (SupabaseDatabase.client.auth.currentUser?.id != usuario) {
+                  throw StateError(
+                    'La cuenta cambió. Vuelve a abrir las ventas.',
+                  );
+                }
+                final filas = await SupabaseDatabase.client
+                    .from('venta_pendiente')
+                    .select('datos')
+                    .eq('usuario_id', usuario)
+                    .order('creada_en');
+                return filas
+                    .map(
+                      (fila) => Map<String, dynamic>.from(fila['datos'] as Map),
+                    )
+                    .toList();
+              },
+        escribirRemoto: usuario == 'local'
+            ? null
+            : (datos, anterior) async {
+                if (SupabaseDatabase.client.auth.currentUser?.id != usuario) {
+                  throw StateError(
+                    'La cuenta cambió. Vuelve a abrir las ventas.',
+                  );
+                }
+                await SupabaseDatabase.client.rpc(
+                  'guardar_venta_pendiente',
+                  params: {'p_datos': datos, 'p_anterior': anterior},
+                );
+              },
+        confirmarRemoto: usuario == 'local'
+            ? null
+            : (id) async {
+                if (SupabaseDatabase.client.auth.currentUser?.id != usuario) {
+                  throw StateError(
+                    'La cuenta cambió. Vuelve a abrir las ventas.',
+                  );
+                }
+                return (await SupabaseDatabase.client.rpc(
+                  'confirmar_venta_pendiente',
+                  params: {'p_id': id},
+                )).toString();
+              },
+      ),
     ); // Reutiliza la cola y los bloqueos del usuario.
   } // Finaliza el acceso al repositorio.
 
@@ -174,6 +240,25 @@ class VentasPendientesRepository {
     // Recupera registros locales y comprobantes de cierre.
     final almacen =
         await preferencias(); // Obtiene el almacenamiento del dispositivo.
+    if (leerRemoto != null) {
+      // Importa una sola vez. El servidor conserva su versión si el ID ya existe.
+      if (almacen.getBool('${clave}_migrada') != true) {
+        final locales = almacen.getString(clave);
+        if (locales != null) {
+          for (final fila in jsonDecode(locales) as List) {
+            await escribirRemoto!(Map<String, dynamic>.from(fila), null);
+          }
+        }
+        if (!await almacen.setBool('${clave}_migrada', true)) {
+          throw StateError('No se pudo completar la migración de pendientes.');
+        }
+      }
+      final filas = await leerRemoto!();
+      _originales = (jsonDecode(jsonEncode(filas)) as List)
+          .map((fila) => Map<String, dynamic>.from(fila as Map))
+          .toList();
+      return filas;
+    }
     final texto = almacen.getString(
       clave,
     ); // Recupera únicamente las ventas de este usuario.
@@ -187,6 +272,16 @@ class VentasPendientesRepository {
 
   Future<void> _escribir(List<Map<String, dynamic>> filas) async {
     // Espera la persistencia antes de anunciar éxito.
+    if (escribirRemoto != null) {
+      for (final fila in filas) {
+        final anteriores = _originales.where((v) => v['id'] == fila['id']);
+        final anterior = anteriores.isEmpty ? null : anteriores.first;
+        if (jsonEncode(anterior) != jsonEncode(fila)) {
+          await escribirRemoto!(fila, anterior);
+        }
+      }
+      return;
+    }
     final almacen =
         await preferencias(); // Obtiene el almacenamiento del dispositivo.
     if (!await almacen.setString(clave, jsonEncode(filas))) {
@@ -243,9 +338,9 @@ class VentasPendientesRepository {
     } else {
       filas[indice] = registro;
     } // Conserva la misma clave al editar.
-    await _escribir(filas); // No ejecuta consultas ni escrituras en Supabase.
+    await _escribir(filas); // Persiste sin registrar el pago ni descontar stock.
     _cambios.add(null);
-  }); // Finaliza el guardado local.
+  }); // Finaliza el guardado del borrador.
   Future<bool> requiereRevision(String id) => _exclusivo(
     () async => (await _leer()).any(
       (fila) => fila['id'] == id && fila['estado'] == 'enviando',
@@ -273,7 +368,7 @@ class VentasPendientesRepository {
     registro.remove(
       'error_confirmacion',
     ); // Conserva los datos de la venta y limpia el error revisado.
-    await _escribir(filas); // No registra nada en Supabase.
+    await _escribir(filas); // Conserva la recuperación sin registrar un pago.
   });
   Future<String?> errorConfirmacion(String id) => _exclusivo(() async {
     final filas =
@@ -313,6 +408,11 @@ class VentasPendientesRepository {
   } // Finaliza la protección de confirmación.
 
   Future<String> _confirmar(String id) async {
+    if (confirmarRemoto != null) {
+      final resultado = await confirmarRemoto!(id);
+      _cambios.add(null);
+      return resultado;
+    }
     // Conserva un registro de envío antes de contactar al servidor.
     final fila = await _exclusivo(() async {
       // Valida el estado persistido.

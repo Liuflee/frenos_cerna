@@ -89,7 +89,7 @@ class _PaginaVentasState extends State<PaginaVentas> {
     } catch (error) {
       if (mounted && version == _versionPendientes) {
         setState(
-          () => _error = 'No se pudieron cargar las pendientes locales: $error',
+          () => _error = 'No se pudieron cargar las ventas pendientes: $error',
         );
       }
     }
@@ -107,8 +107,8 @@ class _PaginaVentasState extends State<PaginaVentas> {
     try {
       pendientes = await _repositorio.obtenerTodas();
     } catch (error) {
-      errores.add('No se pudieron cargar las pendientes locales: $error');
-    } // Las pendientes no requieren conexión.
+      errores.add('No se pudieron cargar las ventas pendientes: $error');
+    } // Las pendientes de la cuenta se consultan en Supabase.
     try {
       cerradas =
           await (widget.cargarVentas?.call() ?? VentaRegistro.obtenerTodas());
