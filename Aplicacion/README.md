@@ -146,3 +146,23 @@ deno test supabase/functions/enviar-notificaciones/push_test.ts
 ```
 
 `supabase/tests/notificaciones_push_test.sql` verifica permisos, distribución por celular, reservas, reintentos, validaciones y cambio de cuenta en una base de pruebas; revierte sus datos al finalizar. Los scripts SQL no se aplican automáticamente al proyecto remoto: deben ejecutarse siguiendo el orden anterior. El envío real requiere terminar la configuración de Firebase y Supabase y probarlo en un celular Android. Las notificaciones push se habilitan exclusivamente en Android.
+
+## Ventas pendientes por cuenta
+
+Ejecuta `supabase/ventas_pendientes.sql` en el SQL Editor después de
+`supabase/registrar_venta.sql` y despliega la aplicación actualizada.
+La tabla nueva usa `auth.users.id` y RLS para separar los borradores de cada
+cuenta. No hace falta modificar las tablas existentes del esquema.
+
+Al consultar pendientes con sesión iniciada se importan los borradores locales
+de esa cuenta una sola vez por dispositivo. Abre Ventas en el equipo original
+con conexión para que sus pendientes aparezcan en los demás. Las copias locales
+se conservan como respaldo y no reemplazan versiones remotas ya existentes.
+El modo de prueba sigue usando almacenamiento local.
+
+La lista abierta consulta cambios cada 10 segundos. Guardar, editar y consultar
+pendientes de una cuenta requiere conexión; un fallo se muestra como error.
+Las ediciones desactualizadas se rechazan. El pago bloquea el borrador y registra
+venta, stock y comprobante en una sola transacción: reintentar tras perder la
+respuesta devuelve el mismo comprobante. Los envíos locales antiguos de resultado
+incierto conservan la revisión manual del historial antes de permitir otro cobro.
